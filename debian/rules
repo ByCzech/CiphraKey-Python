@@ -1,0 +1,10 @@
+#!/usr/bin/make -f
+
+include /usr/share/dpkg/pkg-info.mk
+
+# Debian source packages are built without access to the Git tag.
+export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_CIPHRAKEY = $(DEB_VERSION_UPSTREAM)
+export PYBUILD_TEST_PYTEST = 1
+
+%:
+	dh $@ --buildsystem=pybuild

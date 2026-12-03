@@ -1,0 +1,3 @@
+cryptography python3-cryptography; PEP440
+pycvc python3-pycvc
+pyscard python3-pyscard; PEP440

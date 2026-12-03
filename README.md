@@ -26,6 +26,25 @@ Direct USB access uses libusb 1.0.
 - On macOS, use the installed libusb 1.0 library, available from Homebrew.
 - On Windows, `libusb-package` provides the DLL used by the PyUSB backend.
 
+## Debian package
+
+On Debian 13, with the build dependencies from `debian/control` installed
+(including `python3-pycvc` from your package repository), build the binary
+package with:
+
+```bash
+dpkg-buildpackage -us -uc -b
+```
+
+For a source package, create the upstream archive from the tag matching
+`debian/changelog` and build it with `dpkg-buildpackage -us -uc -S`:
+
+```bash
+git archive --format=tar.gz --prefix=ciphrakey-1.3.2/ \
+    --output=../ciphrakey_1.3.2.orig.tar.gz v1.3.2 -- . ':(exclude)debian'
+dpkg-buildpackage -us -uc -S
+```
+
 ## Usage
 
 ```python

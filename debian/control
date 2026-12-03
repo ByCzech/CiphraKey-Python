@@ -1,0 +1,30 @@
+Source: ciphrakey
+Section: python
+Priority: optional
+Maintainer: Jaroslav Mikulík <byczech@malyjarda.cz>
+Build-Depends:
+ debhelper-compat (= 13),
+ dh-sequence-python3,
+ pybuild-plugin-pyproject,
+ python3-all,
+ python3-cryptography <!nocheck>,
+ python3-pycvc <!nocheck>,
+ python3-pyscard (>= 2.2.2) <!nocheck>,
+ python3-pytest <!nocheck>,
+ python3-setuptools (>= 77),
+ python3-setuptools-scm (>= 8),
+ python3-usb <!nocheck>,
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/ByCzech/CiphraKey-Python
+Vcs-Git: https://github.com/ByCzech/CiphraKey-Python.git -b ciphrakey/develop
+Vcs-Browser: https://github.com/ByCzech/CiphraKey-Python
+
+Package: python3-ciphrakey
+Architecture: all
+Depends:
+ ${misc:Depends},
+ ${python3:Depends},
+Description: Python library for CiphraKey devices
+ This library communicates with compatible hardware security modules, FIDO2
+ devices and OpenPGP cards over PC/SC or direct USB.
