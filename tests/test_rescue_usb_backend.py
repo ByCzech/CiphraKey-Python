@@ -111,3 +111,29 @@ def test_rescue_reports_not_found_when_no_device_matches(rescue_device):
 
     with pytest.raises(CiphraKeyNotFoundError, match="Not found any CiphraKey device"):
         CiphraKey(force_rescue=True)
+
+
+def test_short_usb_write_is_not_replayed(rescue_device):
+    key = rescue.RescueCiphraKey()
+    rescue_device.write.return_value = 1
+    try:
+        with pytest.raises(rescue.RescueCiphraKeyInvalidStateError, match="Short USB write"):
+            key.write(b"\x01\x02")
+        rescue_device.write.assert_called_once_with(0x02, b"\x01\x02", 2000)
+    finally:
+        key.close()
+
+
+def test_reconnect_cannot_find_another_usb_device(rescue_device):
+    key = rescue.RescueCiphraKey()
+    find = rescue.usb.core.find
+    find.reset_mock()
+
+    try:
+        assert key.reconnect() is key
+        assert key.device is rescue_device
+    finally:
+        key.close()
+    with pytest.raises(rescue.RescueCiphraKeyNotFoundError):
+        key.reconnect()
+    find.assert_not_called()

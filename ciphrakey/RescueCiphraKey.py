@@ -20,7 +20,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 """
 
 import sys
-import time
 import usb.core
 import usb.util
 import usb.backend.libusb1
@@ -148,11 +147,13 @@ class RescueCiphraKey:
         logger.debug("Writing data to device")
         logger.trace(f"Data to write to device: {' '.join([f'{x:02X}' for x in data])}")
         try:
-            assert(self.__dev.write(self.__out, data, timeout) == len(data))
-            logger.debug("Wrote data to device")
+            written = self.__dev.write(self.__out, data, timeout)
         except Exception as e:
             logger.error("USB write error: " + str(e))
-            raise RescueCiphraKeyInvalidStateError("USB write error: " + str(e))
+            raise RescueCiphraKeyInvalidStateError("USB write error: " + str(e)) from e
+        if written != len(data):
+            raise RescueCiphraKeyInvalidStateError(f"Short USB write: {written} of {len(data)} bytes")
+        logger.debug("Wrote data to device")
 
     def exchange(self, data, timeout=2000):
         logger.debug("Exchanging data with device")
@@ -190,14 +191,8 @@ class RescueCiphraKey:
         return rapdu[:-2], rapdu[-2], rapdu[-1]
 
     def reconnect(self):
-        logger.debug("Reconnecting to device")
-        self.close()
-        time.sleep(1)
-        try:
-            self.__init__()
-        except Exception as e:
-            logger.error("Reconnection failed: %s", e)
-            self.close()
-            raise e
-        logger.debug("Reconnected to device")
+        """Reset ICCD on the current USB handle without discovering a new device."""
+        if self.__dev is None:
+            raise RescueCiphraKeyNotFoundError("No device connected")
+        self.powerOff()
         return self

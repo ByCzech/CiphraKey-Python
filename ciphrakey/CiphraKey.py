@@ -20,6 +20,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 """
 
 from concurrent.futures import Future, TimeoutError as FutureTimeout
+from contextlib import contextmanager
 from typing import NamedTuple, Optional, Tuple, Union
 import threading
 from .APDU import APDUResponse
@@ -28,7 +29,9 @@ from .RescueCiphraKey import RescueCiphraKey, RescueCiphraKeyError, RescueCiphra
 from .RescueMonitor import RescueMonitor, RescueMonitorObserver
 from .PhyData import PhyData, PhyOpt, PhyCurve, PhyLedDriver, KnownVendor
 from .core import NamedIntEnum
-from .core.exceptions import CiphraKeyNotFoundError, CiphraKeyInvalidStateError
+from .core.exceptions import (
+    CiphraKeyInvalidStateError, CiphraKeyNotFoundError, CiphraKeyOutcomeUnknownError,
+)
 import usb.core
 from .core.log import get_logger
 
@@ -103,7 +106,8 @@ class CiphraKey:
         if force_rescue and slot >= 0:
             raise ValueError("A PC/SC slot cannot be used with force_rescue")
 
-        self.__apdu = []
+        self.__session_lock = threading.Lock()
+        self.__apdu = None
         self.__connection_type = ConnectionType.UNKNOWN
         self.__monitor = None
         self.__observer = None
@@ -261,40 +265,69 @@ class CiphraKey:
                 except Exception as e:
                     logger.debug("Error during PC/SC cleanup: %s", e)
 
-    def close(self):
+    def _detach_card(self):
+        """Clear session state with the session lock held."""
         card = self.__card
         if card is None:
-            return
+            return None
+        monitor, observer = self.__monitor, self.__observer
         self.__card = None
         self.__sc = None
-        self.__apdu = []
+        self.__apdu = None
+        self.__monitor = None
+        self.__observer = None
+        return card, monitor, observer
+
+    def _release_card(self, card, monitor, observer):
         try:
-            if self.__monitor is not None:
+            if monitor is not None:
                 if self.__connection_type == ConnectionType.RESCUE:
-                    self.__monitor.stop()
+                    monitor.stop()
                 else:
-                    self.__monitor.deleteObserver(self.__observer)
+                    monitor.deleteObserver(observer)
+        except Exception as e:
+            logger.debug("Error stopping the device monitor: %s", e)
         finally:
-            self.__monitor = None
-            self.__observer = None
             self._close_card(card)
 
-    def transmit(self, apdu: list[int]):
-        if (not self.__card):
-            logger.error("No device connected")
-            raise CiphraKeyNotFoundError('No device connected')
+    def close(self):
+        with self.__session_lock:
+            detached = self._detach_card()
+        if detached is not None:
+            self._release_card(*detached)
+
+    @contextmanager
+    def _exchange(self, *, read_only=False):
+        """Keep the original transport alive for the entire APDU exchange."""
+        detached = None
         try:
-            response, sw1, sw2 = self.__card.transmit(apdu)
-            return response, sw1, sw2
-        except Exception as e:
-            logger.error("Transmission error: " + str(e))
-            raise CiphraKeyInvalidStateError("Transmission error: " + str(e))
+            with self.__session_lock:
+                if self.__card is None:
+                    raise CiphraKeyNotFoundError("No device connected")
+                try:
+                    yield self.__card
+                except (APDUResponse, CiphraKeyInvalidStateError):
+                    raise
+                except Exception as e:
+                    detached = self._detach_card()
+                    if read_only:
+                        raise CiphraKeyInvalidStateError(f"Rescue transmission failed: {e}") from e
+                    target = (f"CiphraKey {self.serial_number:016X}"
+                              if self.serial_number else "the same CiphraKey")
+                    raise CiphraKeyOutcomeUnknownError(
+                        f"Command outcome unknown on {target}. Open a new session and verify "
+                        f"the device state before repeating the command. {e}"
+                    ) from e
+        finally:
+            if detached is not None:
+                self._release_card(*detached)
+
+    def transmit(self, apdu: list[int]):
+        with self._exchange() as card:
+            return card.transmit(apdu)
 
     def send(self, command: int, cla: int = 0x00, p1: int =0x00, p2: int=0x00, ne : Optional[int] = None, data : Optional[list[int]] = None, codes : list[int] = []):
         logger.debug(f"Sending command {hex(command)} with cla={hex(cla)}, p1={hex(p1)}, p2={hex(p2)}, ne={ne}")
-        if (not self.__card):
-            logger.error("No device connected")
-            raise CiphraKeyNotFoundError('No device connected')
         lc = []
         dataf = []
         if (data):
@@ -312,44 +345,27 @@ class CiphraKey:
             apdu = [cla, command]
 
         apdu = apdu + [p1, p2] + lc + dataf + le
-        self.__apdu = apdu
+        with self._exchange() as card:
+            self.__apdu = apdu
+            return self._send_apdu(card, apdu, codes)
+
+    def _send_apdu(self, card, apdu, codes):
         logger.trace(f"APDU -> {' '.join([f'{x:02X}' for x in apdu])}")
         if (self.__sc):
             apdu = self.__sc.wrap_apdu(apdu)
             logger.trace(f"Wrapped APDU -> {' '.join([f'{x:02X}' for x in apdu])}")
 
-        try:
-            response, sw1, sw2 = self.__card.transmit(apdu)
-        except Exception:
-            logger.debug("Reconnecting card after transmit failure")
-
-            try:
-                self.__card.reconnect()
-            except Exception as e:
-                logger.error("Reconnection failed: " + str(e))
-                self.close()
-                raise CiphraKeyNotFoundError('Reconnection failed: ' + str(e))
-            try:
-                response, sw1, sw2 = self.__card.transmit(apdu)
-            except Exception as e:
-                logger.error("APDU transmission error after reconnect: " + str(e))
-                raise CiphraKeyInvalidStateError("APDU transmission error after reconnect: " + str(e))
+        response, sw1, sw2 = card.transmit(apdu)
 
         code = (sw1<<8|sw2)
         if (sw1 != 0x90):
             if (sw1 == 0x63 and sw2 & 0xF0 == 0xC0):
                 pass
-            # elif (code == 0x6A82):
-            #     self.select_applet()
-            #     if (sw1 == 0x90):
-            #         response, sw1, sw2 = self.__card.transmit(apdu)
-            #         if (sw1 == 0x90):
-            #             return response
             elif (sw1 == 0x61):
                 response = []
                 while (sw1 == 0x61):
                     apdu = [0x00, 0xC0, 0x00, 0x00, sw2]
-                    resp, sw1, sw2 = self.__card.transmit(apdu)
+                    resp, sw1, sw2 = card.transmit(apdu)
                     response += resp
                 code = (sw1<<8|sw2)
             if (code not in codes and code != 0x9000):
@@ -363,18 +379,14 @@ class CiphraKey:
         return bytes(response), code
 
     def resend(self):
-        apdu = self.__apdu
-        if (self.__sc):
-            apdu = self.__sc.wrap_apdu(apdu)
-
-        try:
-            response, sw1, sw2 = self.__card.transmit(apdu)
-        except Exception:
-            logger.debug("Reconnecting card after transmit failure")
-            self.__card.reconnect()
-            response, sw1, sw2 = self.__card.transmit(apdu)
-
-        return bytes(response), sw1, sw2
+        with self._exchange() as card:
+            apdu = self.__apdu
+            if apdu is None:
+                raise CiphraKeyInvalidStateError("No command to resend")
+            if self.__sc:
+                apdu = self.__sc.wrap_apdu(apdu)
+            response, sw1, sw2 = card.transmit(apdu)
+            return bytes(response), sw1, sw2
 
     def open_secure_channel(self, shared: bytes, nonce: bytes, token: bytes, pbkeyBytes: bytes):
         logger.debug("Opening secure channel")
@@ -382,11 +394,15 @@ class CiphraKey:
         res = sc.verify_token(token, pbkeyBytes)
         if (not res):
             raise Exception('Secure Channel token verification failed')
-        self.__sc = sc
+        with self.__session_lock:
+            if self.__card is None:
+                raise CiphraKeyNotFoundError("No device connected")
+            self.__sc = sc
 
     def select_applet(self):
         logger.debug("Selecting rescue applet")
-        return self.transmit(list(RESCUE_SELECT_APDU))
+        with self._exchange(read_only=True) as card:
+            return card.transmit(list(RESCUE_SELECT_APDU))
 
     def phy(self, data : Optional[list[int]] = None):
         if (data is None):

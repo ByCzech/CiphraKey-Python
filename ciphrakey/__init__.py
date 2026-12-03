@@ -6,4 +6,6 @@ from .SWCodes import SWCodes
 from .RescueCiphraKey import RescueCiphraKey
 from .PhyData import PhyData, PhyCurve, PhyUsbItf, PhyLedDriver, PhyOpt, PhyTag, KnownVendor
 from .core import enums
-from .core.exceptions import CiphraKeyError, CiphraKeyNotFoundError, CiphraKeyInvalidStateError
+from .core.exceptions import (
+    CiphraKeyError, CiphraKeyInvalidStateError, CiphraKeyNotFoundError, CiphraKeyOutcomeUnknownError,
+)

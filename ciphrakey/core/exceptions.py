@@ -27,3 +27,7 @@ class CiphraKeyNotFoundError(CiphraKeyError):
 
 class CiphraKeyInvalidStateError(CiphraKeyError):
     pass
+
+
+class CiphraKeyOutcomeUnknownError(CiphraKeyInvalidStateError):
+    """The device may have received a command without returning a usable response."""

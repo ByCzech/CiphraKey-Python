@@ -2,11 +2,14 @@ import sys
 from importlib import import_module
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import Mock, sentinel
+from unittest.mock import Mock, call, sentinel
 
 import pytest
 
-from ciphrakey import CiphraKey, CiphraKeyInvalidStateError, CiphraKeyNotFoundError
+from ciphrakey import (
+    APDUResponse, CiphraKey, CiphraKeyInvalidStateError, CiphraKeyNotFoundError,
+    CiphraKeyOutcomeUnknownError,
+)
 from ciphrakey.CiphraKey import ConnectionType, ConnectTimeout, RESCUE_SELECT_APDU, connect_with_timeout
 
 
@@ -175,3 +178,81 @@ def test_usb_monitor_watches_only_the_original_device(monkeypatch):
     find.assert_called_once_with(backend=sentinel.backend, idVendor=0x1050, idProduct=0x0407,
                                  bus=1, address=17)
     observer.on_disconnect.assert_called_once_with(device)
+
+
+@pytest.mark.parametrize("backup", [False, True])
+def test_write_with_lost_response_closes_session_without_replay(pcsc, backup):
+    add_reader, monitor = pcsc
+    selected = add_reader(SERIAL_A)
+    if backup:
+        other = add_reader(SERIAL_B)
+    key = CiphraKey(serial_number=SERIAL_A)
+    lost_response = TimeoutError("Lost write response")
+    selected.transmit.side_effect = lost_response
+    selected.transmit.reset_mock()
+
+    with pytest.raises(CiphraKeyOutcomeUnknownError, match="0123456789ABCDEF") as error:
+        key.phy([1, 2, 3])
+
+    assert error.value.__cause__ is lost_response
+    assert not key.has_device()
+    selected.transmit.assert_called_once()
+    assert selected.transmit.call_args.args[0][:4] == [0x80, 0x1C, 0x01, 0x00]
+    selected.reconnect.assert_not_called()
+    selected.release.assert_called_once()
+    monitor.deleteObserver.assert_called_once()
+    with pytest.raises(CiphraKeyNotFoundError):
+        key.resend()
+    with pytest.raises(CiphraKeyNotFoundError):
+        key.phy([1, 2, 3])
+    selected.transmit.assert_called_once()
+    if backup:
+        other.transmit.assert_called_once_with(list(RESCUE_SELECT_APDU))
+
+
+def test_failed_get_response_has_unknown_original_command_outcome(pcsc):
+    add_reader, _ = pcsc
+    card = add_reader(SERIAL_A)
+    key = CiphraKey()
+    card.transmit.reset_mock()
+    card.transmit.side_effect = [([], 0x61, 8), TimeoutError("Lost continuation")]
+
+    with pytest.raises(CiphraKeyOutcomeUnknownError):
+        key.send(0x1C, cla=0x80, p1=1)
+
+    assert card.transmit.call_args_list == [
+        call([0x80, 0x1C, 1, 0, 0, 0, 0]),
+        call([0, 0xC0, 0, 0, 8]),
+    ]
+    assert not key.has_device()
+    card.reconnect.assert_not_called()
+
+
+def test_explicit_rejection_does_not_close_session(pcsc):
+    add_reader, _ = pcsc
+    card = add_reader(SERIAL_A)
+    key = CiphraKey()
+    card.transmit.side_effect = [([], 0x69, 0x85), ([0xAA], 0x90, 0)]
+
+    try:
+        with pytest.raises(APDUResponse, match="SW:6985"):
+            key.send(0x1C, cla=0x80, p1=1)
+        assert key.has_device()
+        assert key.resend() == (b"\xAA", 0x90, 0)
+    finally:
+        key.close()
+
+
+def test_failed_select_is_reported_before_write(pcsc):
+    add_reader, _ = pcsc
+    card = add_reader(SERIAL_A)
+    key = CiphraKey()
+    card.transmit.reset_mock()
+    card.transmit.side_effect = OSError("Card removed")
+
+    with pytest.raises(CiphraKeyInvalidStateError, match="Rescue transmission failed") as error:
+        key.reboot()
+
+    assert not isinstance(error.value, CiphraKeyOutcomeUnknownError)
+    card.transmit.assert_called_once_with(list(RESCUE_SELECT_APDU))
+    assert not key.has_device()

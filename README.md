@@ -39,4 +39,9 @@ PC/SC first and falls back to USB if no PC/SC key matches.
 Use `force_rescue=True` to search USB only, or `slot=N` to limit the search to a
 specific PC/SC reader.
 
+On a transport failure during a command, the library closes the session and
+raises `CiphraKeyOutcomeUnknownError` if the command may have reached the device.
+Open a new session with the same serial number and read back the device state
+when possible before deciding whether to repeat the command.
+
 Set `CIPHRAKEY_LOG` to configure the log level.
