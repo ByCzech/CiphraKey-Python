@@ -10,7 +10,7 @@ requires-python = ">=3.8"
 license = { file = "LICENSE" }
 
 authors = [
-  { name = "Pol Henarejos", email = "pol.henarejos@cttc.es" }
+  { name = "Jaroslav Mikulík" }
 ]
 
 dependencies = [

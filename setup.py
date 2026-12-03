@@ -1,21 +1,23 @@
 # -*- coding: utf-8 -*-
 """
-/*
- * This file is part of the pypicokey distribution (https://github.com/polhenarejos/pypicokey).
- * Copyright (c) 2025 Pol Henarejos.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as published by
- * the Free Software Foundation, version 3.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
- * Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program. If not, see <https://www.gnu.org/licenses/>.
- */
+This file is part of CiphraKey-Python.
+https://github.com/ByCzech/CiphraKey-Python
+
+Copyright (c) 2025-2026 Jaroslav Mikulík.
+Based on pypicokey by Pol Henarejos.
+Copyright (c) 2025 Pol Henarejos.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, version 3.
+
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
 """
 
 from setuptools import setup
@@ -56,8 +58,7 @@ setup(
     description='CiphraKey for Python',
     license='AGPL',
     license_files='LICENSE',
-    author="Pol Henarejos",
-    author_email='pol.henarejos@cttc.es',
+    author="Jaroslav Mikulík",
     url='https://github.com/ByCzech/CiphraKey-Python',
     long_description=long_description,
     long_description_content_type='text/markdown',
