@@ -20,8 +20,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 """
 
-from .core import NamedIntEnum
+from copy import copy
 from typing import Optional, Tuple
+
+from .core import NamedIntEnum
 
 
 # Predefined VID/PID for known vendors
@@ -92,6 +94,7 @@ class PhyUsbItf(NamedIntEnum):
     WCID = 0x2
     HID = 0x4
     KB = 0x8
+    LWIP = 0x10
 
 class PhyLedDriver(NamedIntEnum):
     PICO = 0x1
@@ -100,6 +103,35 @@ class PhyLedDriver(NamedIntEnum):
     CYW43 = 0x4
     NEOPIXEL = 0x5
     NONE = 0xFF
+
+
+class PhyLedOrder(NamedIntEnum):
+    RGB = 0
+    RBG = 1
+    GRB = 2
+    GBR = 3
+    BRG = 4
+    BGR = 5
+
+
+_PHY_FIELDS = {
+    PhyTag.VIDPID: ("vidpid", 4),
+    PhyTag.LED_GPIO: ("led_gpio", 1),
+    PhyTag.LED_BTNESS: ("led_brightness", 1),
+    PhyTag.OPTS: ("opts", 2),
+    PhyTag.UP_BTN: ("up_btn", 1),
+    PhyTag.USB_PRODUCT: ("usb_product", None),
+    PhyTag.ENABLED_CURVES: ("enabled_curves", 4),
+    PhyTag.ENABLED_USB_ITF: ("enabled_usb_itf", 1),
+    PhyTag.LED_DRIVER: ("led_driver", None),
+}
+
+
+def _uint_bytes(name, value, size):
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value < 256**size:
+        raise ValueError(f"{name} must be an unsigned {size * 8}-bit integer")
+    return value.to_bytes(size, "big")
+
 
 class PhyData:
     def __init__(self, **kwargs):
@@ -112,6 +144,8 @@ class PhyData:
         self.enabled_curves = kwargs.get("enabled_curves")
         self.enabled_usb_itf = kwargs.get("enabled_usb_itf")
         self.led_driver = kwargs.get("led_driver")
+        self.led_order = kwargs.get("led_order")
+        self._records = None
 
     @property
     def vid(self):
@@ -121,10 +155,9 @@ class PhyData:
 
     @vid.setter
     def vid(self, value):
-        if not self.vidpid:
-            self.vidpid = bytearray(4)
-        self.vidpid[0] = (value >> 8) & 0xFF
-        self.vidpid[1] = value & 0xFF
+        raw = _uint_bytes("VID", value, 2)
+        self.vidpid = bytearray(self.vidpid or bytes(4))
+        self.vidpid[:2] = raw
 
     @property
     def pid(self):
@@ -134,115 +167,124 @@ class PhyData:
 
     @pid.setter
     def pid(self, value):
-        if not self.vidpid:
-            self.vidpid = bytearray(4)
-        self.vidpid[2] = (value >> 8) & 0xFF
-        self.vidpid[3] = value & 0xFF
+        raw = _uint_bytes("PID", value, 2)
+        self.vidpid = bytearray(self.vidpid or bytes(4))
+        self.vidpid[2:] = raw
 
     @staticmethod
-    def _u16be(x): return x.to_bytes(2, "big")
-    @staticmethod
-    def _u32be(x): return x.to_bytes(4, "big")
-    @staticmethod
-    def _read_u16be(buf, off): return int.from_bytes(buf[off:off+2], "big")
-    @staticmethod
-    def _read_u32be(buf, off): return int.from_bytes(buf[off:off+4], "big")
+    def _decode_field(tag, raw):
+        name, size = _PHY_FIELDS[tag]
+        if size is not None and len(raw) != size:
+            raise ValueError(f"Invalid PHY field length for {name}: {len(raw)}")
+        if tag == PhyTag.VIDPID:
+            return {"vidpid": raw}
+        if tag == PhyTag.USB_PRODUCT:
+            # Preserve the on-wire bytes for existing names, including legacy names
+            # without a terminator. A new name is validated when serialized.
+            if not 1 <= len(raw) <= 32 or (len(raw) == 32 and raw[-1] != 0):
+                raise ValueError("Invalid PHY USB product name length")
+            return {"usb_product": raw.split(b"\x00", 1)[0].decode("ascii", "surrogateescape")}
+        if tag == PhyTag.LED_DRIVER:
+            if len(raw) not in (1, 2):
+                raise ValueError(f"Invalid PHY LED driver length: {len(raw)}")
+            return {"led_driver": raw[0], "led_order": raw[1] if len(raw) == 2 else None}
+        return {name: int.from_bytes(raw, "big")}
+
+    def _encode_field(self, tag):
+        name, size = _PHY_FIELDS[tag]
+        value = getattr(self, name)
+        if tag == PhyTag.LED_DRIVER and self.led_order is not None:
+            if value is None:
+                raise ValueError("PHY LED color order requires a driver")
+            order = _uint_bytes("LED color order", self.led_order, 1)
+            if self.led_order > PhyLedOrder.BGR:
+                raise ValueError("Invalid PHY LED color order")
+            return _uint_bytes(name, value, 1) + order
+        if value is None:
+            return None
+        if tag == PhyTag.VIDPID:
+            if not isinstance(value, (bytes, bytearray, list, tuple, memoryview)) or len(value) != 4:
+                raise ValueError("PHY VID/PID must contain four bytes")
+            return bytes(value)
+        if tag == PhyTag.USB_PRODUCT:
+            if not isinstance(value, str) or not value.isascii() or "\x00" in value or len(value) > 31:
+                raise ValueError("PHY USB product name must contain at most 31 ASCII characters")
+            return value.encode("ascii") + b"\x00"
+        return _uint_bytes(name, value, size or 1)
 
     def serialize(self) -> bytes:
-        b = bytearray()
-        if self.vidpid:
-            b += bytes([PhyTag.VIDPID, 4])
-            b += bytes(self.vidpid[:4])
-        if self.led_gpio is not None:
-            b += bytes([PhyTag.LED_GPIO, 1, self.led_gpio & 0xFF])
-        if self.led_brightness is not None:
-            b += bytes([PhyTag.LED_BTNESS, 1, self.led_brightness & 0xFF])
-        b += bytes([PhyTag.OPTS, 2]) + self._u16be(self.opts)
-        if self.up_btn is not None:
-            b += bytes([PhyTag.UP_BTN, 1, self.up_btn & 0xFF])
-        if self.usb_product:
-            s = self.usb_product.encode("ascii", "ignore")
-            b += bytes([PhyTag.USB_PRODUCT, len(s) + 1]) + s + b"\x00"
-        if self.enabled_curves is not None:
-            b += bytes([PhyTag.ENABLED_CURVES, 4]) + self._u32be(self.enabled_curves)
-        if self.enabled_usb_itf is not None:
-            b += bytes([PhyTag.ENABLED_USB_ITF, 1, self.enabled_usb_itf & 0xFF])
-        if self.led_driver is not None:
-            b += bytes([PhyTag.LED_DRIVER, 1, self.led_driver & 0xFF])
-        return bytes(b)
+        output = bytearray()
+        present = set()
+        for tag, value in self._records or ():
+            present.add(tag)
+            if tag in _PHY_FIELDS:
+                original = self._decode_field(tag, value)
+                current = {name: getattr(self, name) for name in original}
+                if current != original or any(
+                    isinstance(original[name], int)
+                    and (not isinstance(field, int) or isinstance(field, bool))
+                    for name, field in current.items()
+                ):
+                    value = self._encode_field(tag)
+            if value is not None:
+                output += bytes([tag, len(value)]) + value
+        for tag in _PHY_FIELDS:
+            if tag in present:
+                continue
+            value = self._encode_field(tag)
+            if tag == PhyTag.OPTS and self._records is not None and value == b"\x00\x00":
+                continue
+            if value is not None:
+                output += bytes([tag, len(value)]) + value
+        return bytes(output)
 
     @classmethod
     def parse(cls, data: bytes) -> "PhyData":
-        o = cls()
-        p = 0
-        end = len(data)
-        while p + 2 <= end:
-            tag = data[p]
-            tlen = data[p + 1]
-            p += 2
-            if p + tlen > end:
-                break
-            if tag == PhyTag.VIDPID and tlen == 4:
-                o.vidpid = data[p:p+4]
-                p += 4
-            elif tag == PhyTag.LED_GPIO and tlen == 1:
-                o.led_gpio = data[p]; p += 1
-            elif tag == PhyTag.LED_BTNESS and tlen == 1:
-                o.led_brightness = data[p]; p += 1
-            elif tag == PhyTag.OPTS and tlen == 2:
-                o.opts = cls._read_u16be(data, p); p += 2
-            elif tag == PhyTag.UP_BTN and tlen == 1:
-                o.up_btn = data[p]; p += 1
-            elif tag == PhyTag.USB_PRODUCT and tlen > 0:
-                raw = data[p:p+tlen]
-                if 0 in raw: raw = raw.split(b"\x00", 1)[0]
-                o.usb_product = raw.decode("ascii", "ignore")
-                p += tlen
-            elif tag == PhyTag.ENABLED_CURVES and tlen == 4:
-                o.enabled_curves = cls._read_u32be(data, p); p += 4
-            elif tag == PhyTag.ENABLED_USB_ITF and tlen == 1:
-                o.enabled_usb_itf = data[p]; p += 1
-            elif tag == PhyTag.LED_DRIVER and tlen == 1:
-                o.led_driver = data[p]; p += 1
-            else:
-                p += tlen
-        if o.enabled_usb_itf is None:
-            o.enabled_usb_itf = (
-                PhyUsbItf.CCID
-                | PhyUsbItf.WCID
-                | PhyUsbItf.HID
-                | PhyUsbItf.KB
-            )
-        return o
+        if not data:
+            raise ValueError("Empty PHY profile")
+        data = bytes(data)
+        records = []
+        fields = {}
+        position = 0
+        while position < len(data):
+            if len(data) - position < 2:
+                raise ValueError("Truncated PHY field header")
+            tag, length = data[position:position + 2]
+            position += 2
+            value = data[position:position + length]
+            if len(value) != length:
+                raise ValueError(f"Truncated PHY field 0x{tag:02X}")
+            records.append((tag, value))
+            if tag in _PHY_FIELDS:
+                if _PHY_FIELDS[tag][0] in fields:
+                    raise ValueError(f"Duplicate PHY field 0x{tag:02X}")
+                fields.update(cls._decode_field(tag, value))
+            position += length
+        phy = cls(**fields)
+        phy._records = tuple(records)
+        return phy
 
     def __repr__(self):
-        vals = [f"{k}={v!r}" for k, v in vars(self).items() if v not in (None, "")]
+        vals = [f"{k}={v!r}" for k, v in vars(self).items() if not k.startswith("_") and v not in (None, "")]
         return f"PhyData({', '.join(vals)})"
 
     def __eq__(self, other):
         if not isinstance(other, PhyData):
             return NotImplemented
-        return vars(self) == vars(other)
+        return {k: v for k, v in vars(self).items() if not k.startswith("_")} == {
+            k: v for k, v in vars(other).items() if not k.startswith("_")
+        }
 
     def copy(self) -> "PhyData":
         """Create a copy of this PhyData."""
-        return PhyData(
-            vidpid=bytearray(self.vidpid) if self.vidpid else None,
-            led_gpio=self.led_gpio,
-            led_brightness=self.led_brightness,
-            opts=self.opts,
-            up_btn=self.up_btn,
-            usb_product=self.usb_product,
-            enabled_curves=self.enabled_curves,
-            enabled_usb_itf=self.enabled_usb_itf,
-            led_driver=self.led_driver,
-        )
+        result = copy(self)
+        if self.vidpid is not None:
+            result.vidpid = bytearray(self.vidpid)
+        return result
 
     def set_vidpid(self, vid: int, pid: int) -> "PhyData":
         """Set VID and PID. Returns self for chaining."""
-        self.vidpid = bytearray(4)
-        self.vid = vid
-        self.pid = pid
+        self.vidpid = bytearray(_uint_bytes("VID", vid, 2) + _uint_bytes("PID", pid, 2))
         return self
 
     def set_vidpid_from_vendor(self, vendor: Tuple[int, int]) -> "PhyData":

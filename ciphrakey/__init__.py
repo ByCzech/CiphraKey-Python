@@ -4,7 +4,7 @@ from .SecureChannel import SecureChannel
 from .APDU import APDUResponse
 from .SWCodes import SWCodes
 from .RescueCiphraKey import RescueCiphraKey
-from .PhyData import PhyData, PhyCurve, PhyUsbItf, PhyLedDriver, PhyOpt, PhyTag, KnownVendor
+from .PhyData import PhyData, PhyCurve, PhyUsbItf, PhyLedDriver, PhyLedOrder, PhyOpt, PhyTag, KnownVendor
 from .core import enums
 from .core.exceptions import (
     CiphraKeyError, CiphraKeyInvalidStateError, CiphraKeyNotFoundError, CiphraKeyOutcomeUnknownError,

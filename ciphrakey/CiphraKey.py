@@ -408,16 +408,20 @@ class CiphraKey:
             return card.transmit(list(RESCUE_SELECT_APDU))
 
     def phy(self, data : Optional[list[int]] = None):
-        if (data is None):
-            try:
-                self.select_applet()
-                resp, sw = self.send(0x1E, cla=0x80, p1=0x01, ne=256)
-                return PhyData.parse(resp)
-            except Exception:
-                pass
-            return None
-        else:
+        if data is not None:
             self.send(0x1C, cla=0x80, p1=0x01, data=data)
+            return
+
+        _, sw1, sw2 = self.select_applet()
+        if (sw1, sw2) != (0x90, 0x00):
+            raise APDUResponse(sw1, sw2)
+        response, status = self.send(0x1E, cla=0x80, p1=0x01, ne=256)
+        if status != 0x9000:
+            raise APDUResponse(status >> 8, status & 0xFF)
+        try:
+            return PhyData.parse(response)
+        except ValueError as e:
+            raise CiphraKeyInvalidStateError(f"Invalid Rescue PHY profile: {e}") from e
 
     def flash_info(self):
         logger.debug("Retrieving flash info")
@@ -468,12 +472,8 @@ class CiphraKey:
 
     # ========== PHY Configuration Methods ==========
 
-    def get_phy(self) -> Optional[PhyData]:
-        """Read the current physical configuration from the device.
-        
-        Returns:
-            PhyData object with current configuration, or None on error.
-        """
+    def get_phy(self) -> PhyData:
+        """Read the PHY profile, raising an error if it cannot be read or decoded."""
         return self.phy(data=None)
 
     def set_phy(self, phy_data: PhyData) -> None:
@@ -499,7 +499,7 @@ class CiphraKey:
         Note: Device needs to be rebooted for changes to take effect.
         """
         logger.debug(f"Setting VID:PID to {vid:04X}:{pid:04X}")
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.set_vidpid(vid, pid)
         self.set_phy(phy)
 
@@ -521,7 +521,7 @@ class CiphraKey:
             gpio: GPIO pin number (0-255)
         """
         logger.debug(f"Setting LED GPIO to {gpio}")
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.led_gpio = gpio
         self.set_phy(phy)
 
@@ -532,7 +532,7 @@ class CiphraKey:
             brightness: Brightness level (0=off, 255=max)
         """
         logger.debug(f"Setting LED brightness to {brightness}")
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.led_brightness = brightness
         self.set_phy(phy)
 
@@ -543,7 +543,7 @@ class CiphraKey:
             driver: One of PhyLedDriver values (PICO, PIMORONI, WS2812, CYW43, NEOPIXEL, NONE)
         """
         logger.debug(f"Setting LED driver to {driver}")
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.led_driver = driver
         self.set_phy(phy)
 
@@ -556,7 +556,7 @@ class CiphraKey:
             brightness: Brightness level (optional)
             driver: LED driver type from PhyLedDriver (optional)
         """
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.set_led(gpio=gpio, brightness=brightness, driver=driver)
         self.set_phy(phy)
 
@@ -568,7 +568,7 @@ class CiphraKey:
             enabled: True to enable, False to disable
         """
         logger.debug(f"Setting PHY option {option} to {enabled}")
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.set_option(option, enabled)
         self.set_phy(phy)
 
@@ -603,7 +603,7 @@ class CiphraKey:
             timeout: Timeout in seconds (0 to disable)
         """
         logger.debug(f"Setting presence timeout to {timeout}s")
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.up_btn = timeout
         self.set_phy(phy)
 
@@ -617,7 +617,7 @@ class CiphraKey:
             logger.warning(f"Product name '{name}' exceeds 14 chars, truncating")
             name = name[:14]
         logger.debug(f"Setting USB product name to '{name}'")
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.usb_product = name
         self.set_phy(phy)
 
@@ -629,7 +629,7 @@ class CiphraKey:
             enabled: True to enable, False to disable
         """
         logger.debug(f"Setting curve {curve} to {enabled}")
-        phy = self.get_phy() or PhyData()
+        phy = self.get_phy()
         phy.set_curve(curve, enabled)
         self.set_phy(phy)
 

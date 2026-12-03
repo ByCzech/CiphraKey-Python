@@ -101,3 +101,36 @@ def test_secure_info_requires_successful_apdus(rescue, responses, status):
         key.secure_info()
 
     assert transport.transmit.call_count == 1 + len(responses)
+
+
+def test_get_phy_preserves_the_rescue_response(rescue):
+    transport, _ = rescue
+    profile = bytes.fromhex("06020000 0C020302 7301FF")
+    transport.transmit.side_effect = [
+        (list(CURRENT_IDENTITY), 0x90, 0),
+        (list(CURRENT_IDENTITY), 0x90, 0),
+        (profile, 0x90, 0),
+    ]
+    key = CiphraKey(force_rescue=True)
+    try:
+        assert key.get_phy().serialize() == profile
+        assert transport.transmit.call_args.args[0][:4] == [0x80, 0x1E, 1, 0]
+    finally:
+        key.close()
+
+
+@pytest.mark.parametrize(("responses", "error"), [
+    ([(b"", 0x6A, 0x82)], APDUResponse),
+    ([(CURRENT_IDENTITY, 0x90, 0), (b"\x05\x01", 0x90, 0)], CiphraKeyInvalidStateError),
+])
+def test_phy_read_failure_prevents_brightness_write(rescue, responses, error):
+    transport, _ = rescue
+    transport.transmit.side_effect = [(CURRENT_IDENTITY, 0x90, 0), *responses]
+    key = CiphraKey(force_rescue=True)
+    try:
+        with pytest.raises(error):
+            key.set_led_brightness(60)
+        assert transport.transmit.call_count == 1 + len(responses)
+        assert all(args.args[0][1] != 0x1C for args in transport.transmit.call_args_list)
+    finally:
+        key.close()
