@@ -1,7 +1,7 @@
 Source: ciphrakey
 Section: python
 Priority: optional
-Maintainer: Jaroslav Mikulík <byczech@malyjarda.cz>
+Maintainer: NemaChybu team APT archive <maintainers@nemachybu.cz>
 Build-Depends:
  debhelper-compat (= 13),
  dh-sequence-python3,
