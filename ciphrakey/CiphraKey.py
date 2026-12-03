@@ -109,8 +109,7 @@ class CiphraKey:
         self.__session_lock = threading.Lock()
         self.__apdu = None
         self.__connection_type = ConnectionType.UNKNOWN
-        self.__monitor = None
-        self.__observer = None
+        self.__stop_monitor = None
         self.__sc = None
         self.__card = None
 
@@ -218,30 +217,38 @@ class CiphraKey:
                 cls._close_card(card)
 
     def _monitor_card(self):
-        key = self
         if self.__connection_type == ConnectionType.RESCUE:
+            key = self
+
             class USBObserver(RescueMonitorObserver):
                 def on_disconnect(self, device):
                     key.close()
 
-            self.__observer = USBObserver()
-            self.__monitor = RescueMonitor(device=self.__card, cls_callback=self.__observer,
-                                           autostart=False)
-            self.__monitor.start()
+            monitor = RescueMonitor(device=self.__card, cls_callback=USBObserver(), autostart=False)
+            self.__stop_monitor = monitor.stop
+            monitor.start()
         else:
-            from smartcard.CardMonitoring import CardMonitor, CardObserver
+            stopped = threading.Event()
+            self.__stop_monitor = stopped.set
+            threading.Thread(target=self._monitor_pcsc, args=(stopped,), daemon=True).start()
 
-            reader_name = str(self.__card.getReader())
+    def _monitor_pcsc(self, stopped):
+        from smartcard.Exceptions import CardConnectionException
 
-            class PCSCObserver(CardObserver):
-                def update(self, observable, actions):
-                    _, removed = actions
-                    if any(str(card.reader) == reader_name for card in removed):
-                        key.close()
-
-            self.__observer = PCSCObserver()
-            self.__monitor = CardMonitor()
-            self.__monitor.addObserver(self.__observer)
+        while not stopped.wait(0.5):
+            with self.__session_lock:
+                if self.__card is None:
+                    return
+                try:
+                    # getATR checks the open PC/SC handle via SCardStatus.
+                    self.__card.getATR()
+                except CardConnectionException as e:
+                    logger.debug("PC/SC session lost: %s", e)
+                    detached = self._detach_card()
+                else:
+                    continue
+            self._release_card(*detached)
+            return
 
     @property
     def device(self):
@@ -270,21 +277,17 @@ class CiphraKey:
         card = self.__card
         if card is None:
             return None
-        monitor, observer = self.__monitor, self.__observer
+        stop_monitor = self.__stop_monitor
         self.__card = None
         self.__sc = None
         self.__apdu = None
-        self.__monitor = None
-        self.__observer = None
-        return card, monitor, observer
+        self.__stop_monitor = None
+        return card, stop_monitor
 
-    def _release_card(self, card, monitor, observer):
+    def _release_card(self, card, stop_monitor):
         try:
-            if monitor is not None:
-                if self.__connection_type == ConnectionType.RESCUE:
-                    monitor.stop()
-                else:
-                    monitor.deleteObserver(observer)
+            if stop_monitor is not None:
+                stop_monitor()
         except Exception as e:
             logger.debug("Error stopping the device monitor: %s", e)
         finally:

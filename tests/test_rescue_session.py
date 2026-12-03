@@ -17,6 +17,10 @@ SERIAL_A = 0x0123456789ABCDEF
 SERIAL_B = 0xFEDCBA9876543210
 
 
+class CardConnectionException(Exception):
+    pass
+
+
 def identity_response(serial):
     return (list(bytes.fromhex("01020802") + serial.to_bytes(8, "big")), 0x90, 0)
 
@@ -24,27 +28,23 @@ def identity_response(serial):
 @pytest.fixture
 def pcsc(monkeypatch):
     readers = []
-    monitor = Mock()
     monkeypatch.setitem(sys.modules, "smartcard.Exceptions",
-                        SimpleNamespace(NoCardException=type("NoCardException", (Exception,), {})))
+                        SimpleNamespace(NoCardException=type("NoCardException", (Exception,), {}),
+                                        CardConnectionException=CardConnectionException))
     monkeypatch.setitem(sys.modules, "smartcard.scard", SimpleNamespace(SCARD_LEAVE_CARD=0))
     monkeypatch.setitem(sys.modules, "smartcard.System", SimpleNamespace(readers=lambda: readers))
-    monkeypatch.setitem(sys.modules, "smartcard.CardMonitoring",
-                        SimpleNamespace(CardMonitor=lambda: monitor, CardObserver=object))
 
     def add_reader(serial=None):
-        name = f"Reader {len(readers)}"
         card = Mock()
-        card.getReader.return_value = name
         card.transmit.return_value = identity_response(serial) if serial else ([], 0x6A, 0x82)
         readers.append(Mock(createConnection=Mock(return_value=card)))
         return card
 
-    return add_reader, monitor
+    return add_reader
 
 
 def test_serial_selects_rescue_card_and_releases_other_readers(pcsc):
-    add_reader, monitor = pcsc
+    add_reader = pcsc
     foreign = add_reader()
     selected = add_reader(SERIAL_A)
     other = add_reader(SERIAL_B)
@@ -62,12 +62,12 @@ def test_serial_selects_rescue_card_and_releases_other_readers(pcsc):
         selected.release.assert_not_called()
     finally:
         key.close()
-    monitor.deleteObserver.assert_called_once_with(monitor.addObserver.call_args.args[0])
+    selected.release.assert_called_once()
 
 
 @pytest.mark.parametrize("requested", [None, SERIAL_A])
 def test_pcsc_rejects_multiple_matching_keys(pcsc, requested):
-    add_reader, monitor = pcsc
+    add_reader = pcsc
     first = add_reader(SERIAL_A)
     second = add_reader(SERIAL_B if requested is None else SERIAL_A)
 
@@ -76,11 +76,12 @@ def test_pcsc_rejects_multiple_matching_keys(pcsc, requested):
 
     first.release.assert_called_once()
     second.release.assert_called_once()
-    monitor.addObserver.assert_not_called()
+    first.getATR.assert_not_called()
+    second.getATR.assert_not_called()
 
 
 def test_explicit_slot_has_no_fallback(pcsc):
-    add_reader, _ = pcsc
+    add_reader = pcsc
     foreign = add_reader()
     selected = add_reader(SERIAL_A)
 
@@ -98,18 +99,28 @@ def test_explicit_slot_has_no_fallback(pcsc):
         key.close()
 
 
-def test_pcsc_removal_only_closes_selected_reader(pcsc):
-    add_reader, monitor = pcsc
+def test_pcsc_removal_closes_the_selected_session_without_card_events(pcsc):
+    add_reader = pcsc
     selected = add_reader(SERIAL_A)
     other = add_reader(SERIAL_B)
-    key = CiphraKey(serial_number=SERIAL_A)
-    observer = monitor.addObserver.call_args.args[0]
+    released = Event()
+    selected.getATR.side_effect = CardConnectionException("Reader no longer available")
+    selected.release.side_effect = released.set
 
-    observer.update(monitor, ([], [SimpleNamespace(reader=other.getReader())]))
-    assert key.has_device()
-    observer.update(monitor, ([], [SimpleNamespace(reader=selected.getReader())]))
-    assert not key.has_device()
+    key = CiphraKey(serial_number=SERIAL_A)
+    try:
+        assert released.wait(3)
+        assert not key.has_device()
+        with pytest.raises(CiphraKeyNotFoundError):
+            key.secure_info()
+    finally:
+        key.close()
+
+    selected.getATR.assert_called_once()
     selected.release.assert_called_once()
+    selected.transmit.assert_called_once_with(list(RESCUE_SELECT_APDU))
+    selected.reconnect.assert_not_called()
+    other.getATR.assert_not_called()
 
 
 def test_pcsc_timeout_releases_late_connection():
@@ -182,7 +193,7 @@ def test_usb_monitor_watches_only_the_original_device(monkeypatch):
 
 @pytest.mark.parametrize("backup", [False, True])
 def test_write_with_lost_response_closes_session_without_replay(pcsc, backup):
-    add_reader, monitor = pcsc
+    add_reader = pcsc
     selected = add_reader(SERIAL_A)
     if backup:
         other = add_reader(SERIAL_B)
@@ -200,7 +211,6 @@ def test_write_with_lost_response_closes_session_without_replay(pcsc, backup):
     assert selected.transmit.call_args.args[0][:4] == [0x80, 0x1C, 0x01, 0x00]
     selected.reconnect.assert_not_called()
     selected.release.assert_called_once()
-    monitor.deleteObserver.assert_called_once()
     with pytest.raises(CiphraKeyNotFoundError):
         key.resend()
     with pytest.raises(CiphraKeyNotFoundError):
@@ -211,7 +221,7 @@ def test_write_with_lost_response_closes_session_without_replay(pcsc, backup):
 
 
 def test_failed_get_response_has_unknown_original_command_outcome(pcsc):
-    add_reader, _ = pcsc
+    add_reader = pcsc
     card = add_reader(SERIAL_A)
     key = CiphraKey()
     card.transmit.reset_mock()
@@ -229,7 +239,7 @@ def test_failed_get_response_has_unknown_original_command_outcome(pcsc):
 
 
 def test_explicit_rejection_does_not_close_session(pcsc):
-    add_reader, _ = pcsc
+    add_reader = pcsc
     card = add_reader(SERIAL_A)
     key = CiphraKey()
     card.transmit.side_effect = [([], 0x69, 0x85), ([0xAA], 0x90, 0)]
@@ -244,7 +254,7 @@ def test_explicit_rejection_does_not_close_session(pcsc):
 
 
 def test_failed_select_is_reported_before_write(pcsc):
-    add_reader, _ = pcsc
+    add_reader = pcsc
     card = add_reader(SERIAL_A)
     key = CiphraKey()
     card.transmit.reset_mock()
