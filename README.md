@@ -1,5 +1,7 @@
 # CiphraKey for Python
 
+The source is available in [ByCzech/CiphraKey-Python](https://github.com/ByCzech/CiphraKey-Python).
+
 Based on [pypicokey](https://github.com/polhenarejos/pypicokey) by Pol Henarejos.
 
 ## Introduction
@@ -12,10 +14,12 @@ The `ciphrakey` library communicates with compatible hardware security modules, 
 python -m pip install .
 ```
 
-For direct USB, Linux and macOS use the system libusb 1.0 library. On Debian,
-the `python3-usb` package depends on `libusb-1.0-0`. On macOS, libusb is
-available from Homebrew. On Windows, `libusb-package` provides the DLL used
-by the PyUSB backend.
+Direct USB access uses libusb 1.0.
+
+- On Linux, use the libusb 1.0 runtime package from your distribution. On
+  Debian, for example, `python3-usb` depends on `libusb-1.0-0`.
+- On macOS, use the installed libusb 1.0 library, available from Homebrew.
+- On Windows, `libusb-package` provides the DLL used by the PyUSB backend.
 
 ## Usage
 
