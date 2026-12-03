@@ -84,6 +84,7 @@ class PicoKey:
         self.__observer = None
         self.__sc = None
         self.__card = None
+        self.build_number: Optional[int] = None
 
         if (not force_rescue):
             from smartcard.System import readers
@@ -178,6 +179,9 @@ class PicoKey:
             resp, sw1, sw2 = self.select_applet()
             logger.debug(f"Applet selected with response code: 0x{sw1:02X}{sw2:02X}")
             if (sw1 == 0x90 and sw2 == 0x00):
+                if len(resp) < 4:
+                    self.close()
+                    raise PicoKeyInvalidStateError("Truncated Rescue identity")
                 self.platform = Platform(resp[0])
                 self.product = Product(resp[1])
                 self.version = (resp[2], resp[3])
@@ -185,6 +189,13 @@ class PicoKey:
                     self.serial_number = int.from_bytes(resp[4:12], 'big')
                 else:
                     self.serial_number = 0
+                # The RP2040 and RP2350 append a 32-bit build number after the board ID.
+                if self.platform in (Platform.RP2040, Platform.RP2350):
+                    if len(resp) not in (4, 12) and len(resp) < 16:
+                        self.close()
+                        raise PicoKeyInvalidStateError("Truncated Rescue identity")
+                    if len(resp) >= 16:
+                        self.build_number = int.from_bytes(resp[12:16], "big")
                 logger.debug(f"Device platform: {self.platform.name}, product: {self.product.name}, version: {self.version}, serial number: {self.serial_number:016X}")
             else:
                 logger.error("Unexpected response code during applet selection")
@@ -379,8 +390,14 @@ class PicoKey:
 
     def secure_info(self):
         logger.debug("Retrieving secure boot info")
-        self.select_applet()
+        _, sw1, sw2 = self.select_applet()
+        if (sw1, sw2) != (0x90, 0x00):
+            raise APDUResponse(sw1, sw2)
         resp, sw = self.send(0x1E, cla=0x80, p1=0x03)
+        if sw != 0x9000:
+            raise APDUResponse(sw >> 8, sw & 0xFF)
+        if len(resp) != 3 or resp[0] not in (0, 1) or resp[1] not in (0, 1):
+            raise PicoKeyInvalidStateError("Invalid Rescue Secure Boot status response")
         return {
             'enabled': resp[0] != 0,
             'locked': resp[1] != 0,
