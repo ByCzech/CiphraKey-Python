@@ -14,6 +14,11 @@ The `ciphrakey` library communicates with compatible hardware security modules, 
 python -m pip install .
 ```
 
+Release builds take their version from the Git tag, for example `v1.3.2`
+produces version `1.3.2`. Build a wheel and source distribution from the
+tagged checkout with `python -m build`. The source distribution records the
+version and can be used to build a wheel without Git metadata.
+
 Direct USB access uses libusb 1.0.
 
 - On Linux, use the libusb 1.0 runtime package from your distribution. On

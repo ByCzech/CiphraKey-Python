@@ -20,4 +20,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 """
 
-__version__ = "1.3.2"
+from importlib.metadata import PackageNotFoundError, version
+
+
+try:
+    __version__ = version("ciphrakey")
+except PackageNotFoundError:
+    __version__ = "0+unknown"

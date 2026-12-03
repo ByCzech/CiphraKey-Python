@@ -1,24 +1,25 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ciphrakey"
-dynamic = ["version", "readme"]
+dynamic = ["version"]
 description = "CiphraKey for Python"
-requires-python = ">=3.8"
-license = { file = "LICENSE" }
+readme = "README.md"
+requires-python = ">=3.9"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 
 authors = [
   { name = "Jaroslav Mikulík" }
 ]
 
 dependencies = [
-    "setuptools",
     "cryptography>=3.3",
     "pyusb",
     "pycvc",
-    "pyscard>=2.3.1",
+    "pyscard>=2.2.2",
     "libusb-package; sys_platform == 'win32'",
 ]
 
@@ -26,8 +27,7 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Plugins",
     "Intended Audience :: System Administrators",
-    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
-    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3",
     "Topic :: Security",
     "Topic :: System :: Installation/Setup",
     "Topic :: System :: Networking",
@@ -45,6 +45,4 @@ packages = [
 ]
 include-package-data = true
 
-[tool.setuptools.dynamic]
-version = { attr = "ciphrakey._version.__version__" }
-readme = { file = "README.md" }
+[tool.setuptools_scm]
