@@ -17,10 +17,10 @@
  */
 """
 
+import sys
 import time
 import usb.core
 import usb.util
-import libusb_package
 import usb.backend.libusb1
 from .ICCD import ICCD
 from .core.log import get_logger
@@ -59,7 +59,14 @@ class RescuePicoKey:
                 return False
 
         logger.debug("Searching for USB device...")
-        backend = usb.backend.libusb1.get_backend(find_library=libusb_package.find_library)
+        if sys.platform == "win32":
+            import libusb_package
+
+            backend = usb.backend.libusb1.get_backend(find_library=libusb_package.find_library)
+        else:
+            backend = usb.backend.libusb1.get_backend()
+        if backend is None:
+            raise RescuePicoKeyInvalidStateError("No libusb 1.0 backend available")
         try:
             devs = usb.core.find(find_all=True, custom_match=find_class(0x0B), backend=backend)
         except Exception as e:

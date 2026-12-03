@@ -37,8 +37,7 @@ INSTALL_REQUIRES = [
     'pyusb',
     'pycvc',
     'pyscard>=2.3.1',
-    'libusb',
-    'libusb_package',
+    "libusb-package; sys_platform == 'win32'",
 ]
 
 if sys.platform.startswith('win32'):

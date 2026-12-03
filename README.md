@@ -14,6 +14,11 @@ PicoKey firmware allows to convert a Raspberry Pico into a Hardware Security Mod
 pip install pypicokey
 ```
 
+For direct USB, Linux and macOS use the system libusb 1.0 library. On Debian,
+the `python3-usb` package depends on `libusb-1.0-0`. On macOS, libusb is
+available from Homebrew. On Windows, `libusb-package` provides the DLL used
+by the PyUSB backend.
+
 ## Usage
 
 pypicokey can be used as a Python module (PicoKey.py).
