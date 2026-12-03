@@ -19,7 +19,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 """
 
-from typing import Optional, Tuple, Union
+from concurrent.futures import Future, TimeoutError as FutureTimeout
+from typing import NamedTuple, Optional, Tuple, Union
 import threading
 from .APDU import APDUResponse
 from .SecureChannel import SecureChannel
@@ -53,167 +54,190 @@ class ConnectionType(NamedIntEnum):
 class ConnectTimeout(Exception):
     pass
 
-def connect_with_timeout(connection, timeout=2.0):
-    result = {}
+def connect_with_timeout(connection, timeout=2.0, **connect_args):
+    result = Future()
 
     def worker():
         try:
-            connection.connect()
-            result["ok"] = True
+            connection.connect(**connect_args)
         except Exception as e:
-            result["error"] = e
+            result.set_exception(e)
+        else:
+            result.set_result(True)
 
-    t = threading.Thread(target=worker)
-    t.daemon = True
-    t.start()
-    t.join(timeout)
+    threading.Thread(target=worker, daemon=True).start()
+    try:
+        return result.result(timeout)
+    except FutureTimeout as e:
+        if result.done():
+            return result.result()
+        result.add_done_callback(lambda _: CiphraKey._close_card(connection))
+        raise ConnectTimeout("connection.connect() timed out") from e
 
-    if t.is_alive():
-        raise ConnectTimeout("connection.connect() timed out")
+RESCUE_SELECT_APDU = (0x00, 0xA4, 0x04, 0x04, 0x08, 0xA0, 0x58, 0x3F,
+                      0xC1, 0x9B, 0x7E, 0x4F, 0x21, 0x00)
 
-    if "error" in result:
-        raise result["error"]
 
-    return True
+class _RescueIdentity(NamedTuple):
+    platform: Platform
+    product: Product
+    version: Tuple[int, int]
+    serial_number: int
+    build_number: Optional[int]
+
 
 class CiphraKey:
 
-    def __init__(self, slot=-1, force_rescue=False):
-        logger.debug("Initializing CiphraKey...")
+    def __init__(self, slot=-1, force_rescue=False, *, serial_number=None):
+        """Open a Rescue session, optionally selecting a key by serial number.
+
+        The serial number can be an integer or a hexadecimal string. By default,
+        try PC/SC first and use direct USB if no matching PC/SC key is found.
+        An explicit slot restricts discovery to that PC/SC reader.
+        """
+        if isinstance(serial_number, str):
+            serial_number = int(serial_number, 16)
+        if serial_number is not None and (type(serial_number) is not int or
+                                          not 0 < serial_number < 2**64):
+            raise ValueError("Invalid CiphraKey serial number")
+        if force_rescue and slot >= 0:
+            raise ValueError("A PC/SC slot cannot be used with force_rescue")
+
         self.__apdu = []
         self.__connection_type = ConnectionType.UNKNOWN
         self.__monitor = None
         self.__observer = None
         self.__sc = None
         self.__card = None
-        self.build_number: Optional[int] = None
 
-        if (not force_rescue):
-            from smartcard.System import readers
-            import smartcard.Exceptions
-            from smartcard.CardMonitoring import CardMonitor, CardObserver
-            logger.debug("Searching for smartcard readers...")
-            class CiphraKeyCardObserver(CardObserver):
-                def __init__(self, device):
-                    self.__device = device
-
-                def update(self, observable, actions):
-                    (added, removed) = actions
-                    if added:
-                        pass
-                    if removed:
-                        self.__device.close()
-
-            def reader_has_card(reader):
-                try:
-                    connection = reader.createConnection()
-                    connect_with_timeout(connection, timeout=1.0)
-                    return connection
-                except smartcard.Exceptions.NoCardException:
-                    return None
-                return None
-
-            logger.debug("Checking available smartcard readers...")
+        selected = None
+        connection_type = ConnectionType.SMARTCARD
+        if not force_rescue:
+            selected = self._select_card(self._pcsc_candidates(slot), serial_number)
+        if selected is None and slot < 0:
+            connection_type = ConnectionType.RESCUE
             try:
-                rdrs = readers()
-            except Exception as e:
-                logger.error("Error accessing smartcard readers: " + str(e))
-                rdrs = []
-            if len(rdrs) > 0:
-                if (slot >= 0 and slot >= len(rdrs)):
-                    logger.error("Slot number out of range")
-                    raise Exception('Slot number out of range')
-
-                if (slot >= 0 and slot < len(rdrs)):
-                    logger.debug(f"Checking reader slot {slot}")
-                    reader = rdrs[slot]
-                    connection = reader_has_card(reader)
-                    if (connection is None):
-                        logger.error(f"No card in reader slot {slot}")
-                        raise Exception(f'No card in reader slot {slot}')
-                    self.__card = connection
-                else:
-                    for i, reader in enumerate(rdrs):
-                        reader = rdrs[i]
-                        connection = reader_has_card(reader)
-                        if (connection is None):
-                            continue
-                        logger.debug(f"Card found in reader slot {i}")
-                        self.__card = connection
-                        self.__connection_type = ConnectionType.SMARTCARD
-
-                        logger.debug("Setting up card monitor...")
-                        self.__monitor = CardMonitor()
-                        logger.debug("Creating card observer...")
-                        self.__observer = CiphraKeyCardObserver(self)
-                        logger.debug("Adding observer to monitor...")
-                        self.__monitor.addObserver(self.__observer)
-                        logger.debug("Observer added to monitor")
-                        break
-
-        if (self.__card is None):
-            logger.debug("Attempting to connect in rescue mode...")
-            class CiphraKeyRescueObserver(RescueMonitorObserver):
-                def __init__(self, device):
-                    self.__device = device
-
-                def update(self, actions: tuple[Optional[usb.core.Device], Optional[usb.core.Device]]):
-                    (connected, disconnected) = actions
-                    if connected:
-                        logger.debug("Observer: Rescue device connected")
-                        pass
-                    if disconnected:
-                        logger.debug("Observer: Rescue device disconnected, closing...")
-                        self.__device.close()
-            try:
-                self.__card = RescueCiphraKey()
-                logger.debug("Rescue mode card initialized")
-                self.__connection_type = ConnectionType.RESCUE
-                logger.debug("Setting up rescue monitor...")
-                self.__observer = CiphraKeyRescueObserver(self)
-                logger.debug("Creating rescue monitor...")
-                self.__monitor = RescueMonitor(device=self.__card, cls_callback=self.__observer)
-            except RescueCiphraKeyNotFoundError as e:
-                logger.error("No CiphraKey device detected")
-                raise CiphraKeyNotFoundError(str(e)) from e
+                selected = self._select_card(self._usb_candidates(), serial_number)
             except (RescueCiphraKeyError, usb.core.USBError) as e:
-                logger.error("Cannot open CiphraKey over USB: %s", e)
                 raise CiphraKeyInvalidStateError(f"Cannot open CiphraKey over USB: {e}") from e
+        if selected is None:
+            if serial_number is not None:
+                raise CiphraKeyNotFoundError(f"CiphraKey {serial_number:016X} not found")
+            raise CiphraKeyNotFoundError("Not found any CiphraKey device")
+
+        self.__card, identity = selected
+        self.__connection_type = connection_type
+        self.platform, self.product, self.version, self.serial_number, self.build_number = identity
         try:
-            logger.debug("Selecting applet in rescue mode...")
-            resp, sw1, sw2 = self.select_applet()
-            logger.debug(f"Applet selected with response code: 0x{sw1:02X}{sw2:02X}")
-            if (sw1 == 0x90 and sw2 == 0x00):
-                if len(resp) < 4:
-                    self.close()
-                    raise CiphraKeyInvalidStateError("Truncated Rescue identity")
-                self.platform = Platform(resp[0])
-                self.product = Product(resp[1])
-                self.version = (resp[2], resp[3])
-                if (len(resp) >= 12):
-                    self.serial_number = int.from_bytes(resp[4:12], 'big')
-                else:
-                    self.serial_number = 0
-                # The RP2040 and RP2350 append a 32-bit build number after the board ID.
-                if self.platform in (Platform.RP2040, Platform.RP2350):
-                    if len(resp) not in (4, 12) and len(resp) < 16:
-                        self.close()
-                        raise CiphraKeyInvalidStateError("Truncated Rescue identity")
-                    if len(resp) >= 16:
-                        self.build_number = int.from_bytes(resp[12:16], "big")
-                logger.debug(f"Device platform: {self.platform.name}, product: {self.product.name}, version: {self.version}, serial number: {self.serial_number:016X}")
-            else:
-                logger.error("Unexpected response code during applet selection")
-                self.platform = Platform(Platform.RP2040)
-                self.product = Product(Product.UNKNOWN)
-                self.version = (0, 0)
-                self.serial_number = 0
-        except APDUResponse:
-            logger.error("APDU response error during applet selection")
-            self.platform = Platform(Platform.RP2040)
-            self.product = Product(Product.UNKNOWN)
-            self.version = (0, 0)
-            self.serial_number = 0
+            self._monitor_card()
+        except Exception:
+            self.close()
+            raise
+
+    @staticmethod
+    def _pcsc_candidates(slot):
+        from smartcard.Exceptions import NoCardException
+        from smartcard.scard import SCARD_LEAVE_CARD
+        from smartcard.System import readers
+
+        try:
+            available_readers = readers()
+        except Exception as e:
+            logger.error("Error accessing smartcard readers: %s", e)
+            available_readers = []
+        if slot >= 0:
+            if slot >= len(available_readers):
+                raise CiphraKeyNotFoundError(f"PC/SC reader slot {slot} not found")
+            available_readers = [available_readers[slot]]
+        for reader in available_readers:
+            card = reader.createConnection()
+            try:
+                connect_with_timeout(card, timeout=1.0, disposition=SCARD_LEAVE_CARD)
+            except NoCardException:
+                CiphraKey._close_card(card)
+                continue
+            except ConnectTimeout as e:
+                # The worker releases the connection when it eventually returns.
+                raise CiphraKeyInvalidStateError(f"PC/SC reader {reader}: {e}") from e
+            except Exception as e:
+                CiphraKey._close_card(card)
+                raise CiphraKeyInvalidStateError(f"Cannot open PC/SC reader {reader}: {e}") from e
+            yield card
+
+    @staticmethod
+    def _usb_candidates():
+        for device in RescueCiphraKey.find_devices():
+            try:
+                yield RescueCiphraKey(device=device)
+            except RescueCiphraKeyNotFoundError:
+                continue
+
+    @staticmethod
+    def _read_rescue_identity(card):
+        data, sw1, sw2 = card.transmit(list(RESCUE_SELECT_APDU))
+        if (sw1, sw2) != (0x90, 0x00):
+            return None
+        if len(data) < 4:
+            raise CiphraKeyInvalidStateError("Truncated Rescue identity")
+        platform = Platform(data[0])
+        build = None
+        if platform in (Platform.RP2040, Platform.RP2350):
+            if len(data) not in (4, 12) and len(data) < 16:
+                raise CiphraKeyInvalidStateError("Truncated Rescue identity")
+            if len(data) >= 16:
+                build = int.from_bytes(data[12:16], 'big')
+        serial = int.from_bytes(data[4:12], 'big') if len(data) >= 12 else 0
+        return _RescueIdentity(platform, Product(data[1]), (data[2], data[3]), serial, build)
+
+    @classmethod
+    def _select_card(cls, candidates, serial_number):
+        matches = []
+        try:
+            for card in candidates:
+                try:
+                    identity = cls._read_rescue_identity(card)
+                except Exception:
+                    cls._close_card(card)
+                    raise
+                if identity is None or (serial_number is not None and identity.serial_number != serial_number):
+                    cls._close_card(card)
+                    continue
+                matches.append((card, identity))
+                if len(matches) > 1:
+                    message = "Multiple CiphraKeys found. Specify a serial number."
+                    if serial_number is not None:
+                        message = f"Multiple CiphraKeys have serial number {serial_number:016X}"
+                    raise CiphraKeyInvalidStateError(message)
+            return matches.pop() if matches else None
+        finally:
+            for card, _ in matches:
+                cls._close_card(card)
+
+    def _monitor_card(self):
+        key = self
+        if self.__connection_type == ConnectionType.RESCUE:
+            class USBObserver(RescueMonitorObserver):
+                def on_disconnect(self, device):
+                    key.close()
+
+            self.__observer = USBObserver()
+            self.__monitor = RescueMonitor(device=self.__card, cls_callback=self.__observer,
+                                           autostart=False)
+            self.__monitor.start()
+        else:
+            from smartcard.CardMonitoring import CardMonitor, CardObserver
+
+            reader_name = str(self.__card.getReader())
+
+            class PCSCObserver(CardObserver):
+                def update(self, observable, actions):
+                    _, removed = actions
+                    if any(str(card.reader) == reader_name for card in removed):
+                        key.close()
+
+            self.__observer = PCSCObserver()
+            self.__monitor = CardMonitor()
+            self.__monitor.addObserver(self.__observer)
 
     @property
     def device(self):
@@ -226,31 +250,34 @@ class CiphraKey:
     def connection_type(self):
         return self.__connection_type
 
+    @staticmethod
+    def _close_card(card):
+        if isinstance(card, RescueCiphraKey):
+            card.close()
+        else:
+            for cleanup in (card.disconnect, card.release):
+                try:
+                    cleanup()
+                except Exception as e:
+                    logger.debug("Error during PC/SC cleanup: %s", e)
+
     def close(self):
-        logger.debug("Closing device...")
-        if (not self.__card):
-            logger.debug("No device to close")
+        card = self.__card
+        if card is None:
             return
-        if isinstance(self.__card, RescueCiphraKey):
-            logger.debug("Stopping rescue monitor...")
-            self.__monitor.stop()
+        self.__card = None
+        self.__sc = None
+        self.__apdu = []
+        try:
+            if self.__monitor is not None:
+                if self.__connection_type == ConnectionType.RESCUE:
+                    self.__monitor.stop()
+                else:
+                    self.__monitor.deleteObserver(self.__observer)
+        finally:
             self.__monitor = None
             self.__observer = None
-            self.__card.close()
-        else:
-            logger.debug("Removing card monitor observer...")
-            if (self.__monitor and self.__observer):
-                self.__monitor.deleteObserver(self.__observer)
-                self.__observer = None
-                self.__monitor = None
-            logger.debug("Disconnecting and releasing card...")
-            try:
-                self.__card.disconnect()
-                logger.debug("Card disconnected")
-                self.__card.release()
-            except Exception as e:
-                logger.error("Error during card disconnect/release: " + str(e))
-        self.__card = None
+            self._close_card(card)
 
     def transmit(self, apdu: list[int]):
         if (not self.__card):
@@ -359,7 +386,7 @@ class CiphraKey:
 
     def select_applet(self):
         logger.debug("Selecting rescue applet")
-        return self.transmit([0x00, 0xA4, 0x04, 0x04, 0x08, 0xA0, 0x58, 0x3F, 0xC1, 0x9B, 0x7E, 0x4F, 0x21, 0x00])
+        return self.transmit(list(RESCUE_SELECT_APDU))
 
     def phy(self, data : Optional[list[int]] = None):
         if (data is None):

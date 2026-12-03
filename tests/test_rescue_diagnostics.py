@@ -13,8 +13,12 @@ CURRENT_IDENTITY = IDENTITY + (1132).to_bytes(4, "big")
 @pytest.fixture
 def rescue(monkeypatch):
     class TestRescueTransport:
+        find_devices = Mock(return_value=[object()])
         transmit = Mock()
         close = Mock()
+
+        def __init__(self, device=None):
+            pass
 
     transport = TestRescueTransport()
     monitor = Mock()
@@ -50,7 +54,7 @@ def test_truncated_identity_closes_the_connection(rescue, size):
     with pytest.raises(CiphraKeyInvalidStateError, match="Truncated Rescue identity"):
         CiphraKey(force_rescue=True)
 
-    monitor.stop.assert_called_once()
+    monitor.stop.assert_not_called()
     transport.close.assert_called_once()
 
 

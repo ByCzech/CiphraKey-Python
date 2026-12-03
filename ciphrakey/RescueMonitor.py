@@ -41,14 +41,16 @@ class RescueMonitorObserver:
         self.notifyObservers((None, device))
 
 class RescueMonitor:
-    def __init__(self, device: RescueCiphraKey, cls_callback: RescueMonitorObserver, interval=0.5):
+    def __init__(self, device: RescueCiphraKey, cls_callback: RescueMonitorObserver,
+                 interval=0.5, *, autostart=True):
         self._dev = device
         self._cls_callback = cls_callback
         self.interval = interval
         self._running = False
         self._device_present = False
         self._thread = None
-        self.start()
+        if autostart:
+            self.start()
 
     def start(self):
         if self._running:
@@ -64,21 +66,22 @@ class RescueMonitor:
 
     def _run(self):
         while self._running:
-            if (self._dev is None) or (self._dev.device is None):
-                time.sleep(self.interval)
-                continue
-            dev = usb.core.find(idVendor=self._dev.device.idVendor, idProduct=self._dev.device.idProduct)
+            device = self._dev.device
+            if device is None:
+                return
+            dev = usb.core.find(backend=device.backend, idVendor=device.idVendor, idProduct=device.idProduct,
+                                bus=device.bus, address=device.address)
 
-            if dev and not self._device_present:
-                # Device connected
+            if dev is None:
+                self._running = False
+                self._device_present = False
+                if self._cls_callback:
+                    self._cls_callback.on_disconnect(device)
+                return
+
+            if not self._device_present:
                 self._device_present = True
                 if self._cls_callback:
                     self._cls_callback.on_connect(dev)
-
-            if not dev and self._device_present:
-                # Device disconnected
-                self._device_present = False
-                if self._cls_callback:
-                    self._cls_callback.on_disconnect(self._dev.device)
 
             time.sleep(self.interval)

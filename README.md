@@ -25,6 +25,18 @@ Direct USB access uses libusb 1.0.
 
 ```python
 from ciphrakey import CiphraKey
+
+key = CiphraKey(serial_number="0123456789ABCDEF")
+try:
+    print(key.secure_info())
+finally:
+    key.close()
 ```
+
+The serial number is read from the Rescue applet. With no serial number, the
+library requires a single matching key on the chosen transport. It tries
+PC/SC first and falls back to USB if no PC/SC key matches.
+Use `force_rescue=True` to search USB only, or `slot=N` to limit the search to a
+specific PC/SC reader.
 
 Set `CIPHRAKEY_LOG` to configure the log level.

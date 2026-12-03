@@ -40,27 +40,14 @@ class RescueCiphraKeyInvalidStateError(RescueCiphraKeyError):
 
 class RescueCiphraKey:
 
-    def __init__(self):
-        logger.debug("Initializing RescueCiphraKey...")
-        self.__dev = None
-        self.__in = None
-        self.__out = None
-        self.__int = None
-        self.__active = None
+    @staticmethod
+    def find_devices():
+        def has_ccid(device):
+            if device.bDeviceClass == 0x0B:
+                return True
+            return any(usb.util.find_descriptor(cfg, bInterfaceClass=0x0B) is not None
+                       for cfg in device)
 
-        class find_class(object):
-            def __init__(self, class_):
-                self._class = class_
-            def __call__(self, device):
-                if device.bDeviceClass == self._class:
-                    return True
-                for cfg in device:
-                    intf = usb.util.find_descriptor(cfg, bInterfaceClass=self._class)
-                    if intf is not None:
-                        return True
-                return False
-
-        logger.debug("Searching for USB device...")
         if sys.platform == "win32":
             import libusb_package
 
@@ -69,47 +56,52 @@ class RescueCiphraKey:
             backend = usb.backend.libusb1.get_backend()
         if backend is None:
             raise RescueCiphraKeyInvalidStateError("No libusb 1.0 backend available")
-        devs = usb.core.find(find_all=True, custom_match=find_class(0x0B), backend=backend)
-        found = False
-        for dev in devs:
-            if (dev.manufacturer == 'Pol Henarejos'):
-                logger.debug("Found device")
-                logger.debug("Getting active configuration...")
-                try:
-                    cfg = dev.get_active_configuration()
-                except usb.core.USBError as e:
-                    # PyUSB reports an unconfigured device without a backend error code.
-                    if e.backend_error_code is not None or e.strerror != "Configuration not set":
-                        raise
-                    dev.set_configuration()
-                    cfg = dev.get_active_configuration()
-                for intf in cfg:
-                    if (intf.bInterfaceClass == 0xFF):
-                        epin,epint = None,None
-                        epo = usb.util.find_descriptor(intf, find_all=True, custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT)
-                        epi = usb.util.find_descriptor(intf, find_all=True, custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_IN)
-                        for ep in list(epi):
-                            if (usb.util.endpoint_type(ep.bmAttributes) == usb.util.ENDPOINT_TYPE_INTR):
-                                epint = ep
-                            else:
-                                epin = ep
-                        epout = list(epo)
-                        self.__dev = dev
-                        self.__in = epin.bEndpointAddress
-                        self.__out = epout[0].bEndpointAddress
-                        self.__int = epint.bEndpointAddress if epint else None
-                        logger.debug(f"Endpoints - IN: 0x{self.__in:02X}, OUT: 0x{self.__out:02X}, INT: {self.__int}")
-                        self.__iccd = ICCD(self)
-                        logger.debug("ICCD interface initialized")
-                        self.__active = None
-                        logger.debug("Powering off device")
-                        self.powerOff()
-                        logger.debug("Device powered off")
-                        found = True
-                        break
-        if (not found):
-            logger.error("No suitable device found")
-            raise RescueCiphraKeyNotFoundError('Not found any CiphraKey device')
+        devices = usb.core.find(find_all=True, custom_match=has_ccid, backend=backend)
+        for device in devices:
+            if device.manufacturer == 'Pol Henarejos':
+                yield device
+
+    def __init__(self, device=None):
+        self.__dev = None
+        self.__active = None
+        if device is None:
+            devices = list(self.find_devices())
+            if not devices:
+                raise RescueCiphraKeyNotFoundError("Not found any CiphraKey device")
+            if len(devices) != 1:
+                raise RescueCiphraKeyInvalidStateError("Multiple USB candidates. Select a CiphraKey by serial number.")
+            device = devices[0]
+
+        self.__dev = device
+        try:
+            try:
+                cfg = device.get_active_configuration()
+            except usb.core.USBError as e:
+                # PyUSB reports an unconfigured device without a backend error code.
+                if e.backend_error_code is not None or e.strerror != "Configuration not set":
+                    raise
+                device.set_configuration()
+                cfg = device.get_active_configuration()
+
+            for interface in cfg:
+                if interface.bInterfaceClass != 0xFF:
+                    continue
+                endpoints = list(interface)
+                ep_in = next((ep for ep in endpoints
+                              if usb.util.endpoint_direction(ep.bEndpointAddress) == usb.util.ENDPOINT_IN
+                              and usb.util.endpoint_type(ep.bmAttributes) != usb.util.ENDPOINT_TYPE_INTR), None)
+                ep_out = next((ep for ep in endpoints
+                               if usb.util.endpoint_direction(ep.bEndpointAddress) == usb.util.ENDPOINT_OUT), None)
+                if ep_in is not None and ep_out is not None:
+                    self.__in = ep_in.bEndpointAddress
+                    self.__out = ep_out.bEndpointAddress
+                    self.__iccd = ICCD(self)
+                    self.powerOff()
+                    return
+            raise RescueCiphraKeyNotFoundError("No Rescue USB interface found on the device")
+        except Exception:
+            self.close()
+            raise
 
     @property
     def device(self):
@@ -121,11 +113,13 @@ class RescueCiphraKey:
 
     def close(self):
         logger.debug("Closing device")
-        if self.__dev:
-            logger.debug("Disposing USB resources")
-            usb.util.dispose_resources(self.__dev)
-            logger.debug("Device closed")
-            self.__dev = None
+        device = self.__dev
+        self.__dev = None
+        if device is not None:
+            try:
+                usb.util.dispose_resources(device)
+            except usb.core.USBError as e:
+                logger.debug("Error during USB cleanup: %s", e)
 
     def has_card(self):
         return self.__dev is not None
