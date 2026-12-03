@@ -21,7 +21,7 @@ from typing import Optional, Tuple, Union
 import threading
 from .APDU import APDUResponse
 from .SecureChannel import SecureChannel
-from .RescuePicoKey import RescuePicoKey
+from .RescuePicoKey import RescuePicoKey, RescuePicoKeyError, RescuePicoKeyNotFoundError
 from .RescueMonitor import RescueMonitor, RescueMonitorObserver
 from .PhyData import PhyData, PhyOpt, PhyCurve, PhyLedDriver, KnownVendor
 from .core import NamedIntEnum
@@ -171,9 +171,12 @@ class PicoKey:
                 self.__observer = PicoRescueObserver(self)
                 logger.debug("Creating rescue monitor...")
                 self.__monitor = RescueMonitor(device=self.__card, cls_callback=self.__observer)
-            except Exception:
+            except RescuePicoKeyNotFoundError as e:
                 logger.error("No PicoKey device detected")
-                raise PicoKeyNotFoundError('time-out: no card inserted')
+                raise PicoKeyNotFoundError(str(e)) from e
+            except (RescuePicoKeyError, usb.core.USBError) as e:
+                logger.error("Cannot open PicoKey over USB: %s", e)
+                raise PicoKeyInvalidStateError(f"Cannot open PicoKey over USB: {e}") from e
         try:
             logger.debug("Selecting applet in rescue mode...")
             resp, sw1, sw2 = self.select_applet()

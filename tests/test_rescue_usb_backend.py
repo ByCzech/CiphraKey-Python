@@ -1,9 +1,12 @@
+import errno
 import sys
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import Mock, sentinel
 
 import pytest
+
+from picokey import PicoKey, PicoKeyInvalidStateError, PicoKeyNotFoundError
 
 
 rescue = import_module("picokey.RescuePicoKey")
@@ -42,3 +45,69 @@ def test_direct_usb_reports_missing_libusb_backend(monkeypatch):
         rescue.RescuePicoKey()
 
     find.assert_not_called()
+
+
+@pytest.fixture
+def rescue_device(monkeypatch):
+    class RescueInterface(list):
+        bInterfaceClass = 0xFF
+
+    configuration = [
+        RescueInterface([
+            SimpleNamespace(bEndpointAddress=0x81, bmAttributes=2),
+            SimpleNamespace(bEndpointAddress=0x02, bmAttributes=2),
+        ]),
+    ]
+    device = Mock(manufacturer="Pol Henarejos")
+    device.get_active_configuration.return_value = configuration
+    monkeypatch.setattr(rescue, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(rescue.usb.backend.libusb1, "get_backend", Mock(return_value=sentinel.backend))
+    monkeypatch.setattr(rescue.usb.core, "find", Mock(return_value=[device]))
+    monkeypatch.setattr(rescue.usb.util, "dispose_resources", Mock())
+    monkeypatch.setattr(rescue.RescuePicoKey, "powerOff", Mock())
+    return device
+
+
+def test_direct_usb_reuses_active_configuration(rescue_device):
+    key = rescue.RescuePicoKey()
+
+    assert key.device is rescue_device
+    rescue_device.get_active_configuration.assert_called_once()
+    rescue_device.set_configuration.assert_not_called()
+    key.close()
+
+
+def test_direct_usb_configures_an_unconfigured_device(rescue_device):
+    rescue_device.get_active_configuration.side_effect = [
+        rescue.usb.core.USBError("Configuration not set"),
+        rescue_device.get_active_configuration.return_value,
+    ]
+
+    key = rescue.RescuePicoKey()
+
+    assert key.device is rescue_device
+    rescue_device.set_configuration.assert_called_once_with()
+    assert rescue_device.get_active_configuration.call_count == 2
+    key.close()
+
+
+@pytest.mark.parametrize(("code", "error", "message"), [
+    (-6, errno.EBUSY, "Resource busy"),
+    (-3, errno.EACCES, "Access denied"),
+])
+def test_rescue_preserves_usb_error(rescue_device, code, error, message):
+    usb_error = rescue.usb.core.USBError(message, code, error)
+    rescue_device.get_active_configuration.side_effect = usb_error
+
+    with pytest.raises(PicoKeyInvalidStateError, match=message) as exc_info:
+        PicoKey(force_rescue=True)
+
+    assert exc_info.value.__cause__ is usb_error
+    rescue_device.set_configuration.assert_not_called()
+
+
+def test_rescue_reports_not_found_when_no_device_matches(rescue_device):
+    rescue.usb.core.find.return_value = []
+
+    with pytest.raises(PicoKeyNotFoundError, match="Not found any Pico Key device"):
+        PicoKey(force_rescue=True)

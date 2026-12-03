@@ -67,19 +67,20 @@ class RescuePicoKey:
             backend = usb.backend.libusb1.get_backend()
         if backend is None:
             raise RescuePicoKeyInvalidStateError("No libusb 1.0 backend available")
-        try:
-            devs = usb.core.find(find_all=True, custom_match=find_class(0x0B), backend=backend)
-        except Exception as e:
-            logger.error("Exception during usb.core.find: %s", e)
-            devs = []
+        devs = usb.core.find(find_all=True, custom_match=find_class(0x0B), backend=backend)
         found = False
         for dev in devs:
             if (dev.manufacturer == 'Pol Henarejos'):
                 logger.debug("Found device")
-                dev.set_configuration()
-                logger.debug("Device configuration set")
                 logger.debug("Getting active configuration...")
-                cfg = dev.get_active_configuration()
+                try:
+                    cfg = dev.get_active_configuration()
+                except usb.core.USBError as e:
+                    # PyUSB reports an unconfigured device without a backend error code.
+                    if e.backend_error_code is not None or e.strerror != "Configuration not set":
+                        raise
+                    dev.set_configuration()
+                    cfg = dev.get_active_configuration()
                 for intf in cfg:
                     if (intf.bInterfaceClass == 0xFF):
                         epin,epint = None,None
