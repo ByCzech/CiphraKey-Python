@@ -31,7 +31,7 @@ def trace(self, message, *args, **kwargs):
 logging.Logger.trace = trace
 
 def get_logger(name: str):
-    env_level = os.getenv("PICOKEY_LOG", "CRITICAL").upper()
+    env_level = os.getenv("CIPHRAKEY_LOG", "CRITICAL").upper()
 
     valid_levels = {
         "TRACE": TRACE_LEVEL,

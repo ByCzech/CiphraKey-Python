@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Interactive commissioning helper for PicoKey
+"""Interactive commissioning helper for CiphraKey
 
 This script collects commissioning options (VID:PID, LED, options,
-product name, curves, etc.) and applies them to a connected PicoKey device
-using the pypicokey library.
+product name, curves, etc.) and applies them to a connected CiphraKey device
+using the ciphrakey library.
 
 Usage:
   python configure.py              # interactive mode, apply to device
@@ -25,16 +25,16 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-# Import picokey modules
+# Import ciphrakey modules
 try:
-    from picokey import (
-        PicoKey, PhyData, PhyOpt, PhyCurve, PhyLedDriver, KnownVendor,
-        PicoKeyNotFoundError, PicoKeyInvalidStateError
+    from ciphrakey import (
+        CiphraKey, PhyData, PhyOpt, PhyCurve, PhyLedDriver, KnownVendor,
+        CiphraKeyNotFoundError, CiphraKeyInvalidStateError
     )
-    PICOKEY_AVAILABLE = True
+    CIPHRAKEY_AVAILABLE = True
 except ImportError as e:
-    PICOKEY_AVAILABLE = False
-    PICOKEY_IMPORT_ERROR = str(e)
+    CIPHRAKEY_AVAILABLE = False
+    CIPHRAKEY_IMPORT_ERROR = str(e)
 
 
 CFG_OUT = "commission_config.json"
@@ -42,12 +42,12 @@ VIDPID_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
 
 # LED Driver name mapping
 LED_DRIVER_MAP = {
-    "PICO": PhyLedDriver.PICO if PICOKEY_AVAILABLE else 0x1,
-    "PIMORONI": PhyLedDriver.PIMORONI if PICOKEY_AVAILABLE else 0x2,
-    "WS2812": PhyLedDriver.WS2812 if PICOKEY_AVAILABLE else 0x3,
-    "CYW43": PhyLedDriver.CYW43 if PICOKEY_AVAILABLE else 0x4,
-    "NEOPIXEL": PhyLedDriver.NEOPIXEL if PICOKEY_AVAILABLE else 0x5,
-    "NONE": PhyLedDriver.NONE if PICOKEY_AVAILABLE else 0xFF,
+    "PICO": PhyLedDriver.PICO if CIPHRAKEY_AVAILABLE else 0x1,
+    "PIMORONI": PhyLedDriver.PIMORONI if CIPHRAKEY_AVAILABLE else 0x2,
+    "WS2812": PhyLedDriver.WS2812 if CIPHRAKEY_AVAILABLE else 0x3,
+    "CYW43": PhyLedDriver.CYW43 if CIPHRAKEY_AVAILABLE else 0x4,
+    "NEOPIXEL": PhyLedDriver.NEOPIXEL if CIPHRAKEY_AVAILABLE else 0x5,
+    "NONE": PhyLedDriver.NONE if CIPHRAKEY_AVAILABLE else 0xFF,
 }
 LED_DRIVER_NAMES = list(LED_DRIVER_MAP.keys())
 
@@ -157,7 +157,7 @@ def list_usb_devices() -> None:
 def interactive_build(current_phy: Optional[PhyData] = None) -> PhyData:
     """Build PhyData interactively, optionally starting from current device config."""
     print("\n" + "="*60)
-    print("PicoKey Interactive Configuration / PicoKey 交互式配置")
+    print("CiphraKey Interactive Configuration / CiphraKey 交互式配置")
     print("="*60)
     print("Leave empty to keep current values. / 留空以保留当前值。\n")
 
@@ -168,7 +168,7 @@ def interactive_build(current_phy: Optional[PhyData] = None) -> PhyData:
     if phy.vid is not None and phy.pid is not None:
         print(f"Current VID:PID / 当前 VID:PID: {phy.vid:04x}:{phy.pid:04x}")
 
-    # Vendor / VID:PID selection - use KnownVendor from picokey
+    # Vendor / VID:PID selection - use KnownVendor from ciphrakey
     vendor_names = list(KnownVendor.get_all().keys()) + ["Custom VID:PID"]
     vendor_choice = choose("\nSelect a known vendor / 选择已知厂商:", vendor_names, None)
     
@@ -327,11 +327,11 @@ def dict_to_phy(cfg: dict) -> PhyData:
 
 # ==================== Device Operations ====================
 
-def connect_device() -> Optional[PicoKey]:
-    """Connect to PicoKey device with error handling."""
-    if not PICOKEY_AVAILABLE:
-        print(f"✗ picokey library not available: {PICOKEY_IMPORT_ERROR}")
-        print("\nInstall with: pip install pypicokey")
+def connect_device() -> Optional[CiphraKey]:
+    """Connect to CiphraKey device with error handling."""
+    if not CIPHRAKEY_AVAILABLE:
+        print(f"✗ ciphrakey library not available: {CIPHRAKEY_IMPORT_ERROR}")
+        print("\nFrom the repository root, install with: python -m pip install .")
         return None
     
     # Linux permission check
@@ -341,14 +341,14 @@ def connect_device() -> Optional[PicoKey]:
             print(perm_msg)
     
     try:
-        print("Connecting to PicoKey device... / 正在连接 PicoKey 设备...")
-        pk = PicoKey()
+        print("Connecting to CiphraKey device... / 正在连接 CiphraKey 设备...")
+        pk = CiphraKey()
         print(f"✓ Connected: {pk.platform.name} / {pk.product.name} v{pk.version[0]}.{pk.version[1]}")
         if pk.serial_number:
             print(f"  Serial: {pk.serial_number:016X}")
         return pk
-    except PicoKeyNotFoundError:
-        print("✗ No PicoKey device found. / 未找到 PicoKey 设备。")
+    except CiphraKeyNotFoundError:
+        print("✗ No CiphraKey device found. / 未找到 CiphraKey 设备。")
         list_usb_devices()
         return None
     except PermissionError as e:
@@ -361,7 +361,7 @@ def connect_device() -> Optional[PicoKey]:
         return None
 
 
-def show_current_config(pk: PicoKey) -> Optional[PhyData]:
+def show_current_config(pk: CiphraKey) -> Optional[PhyData]:
     """Read and display current device configuration."""
     print("\n--- Current Device Configuration / 当前设备配置 ---")
     phy = pk.get_phy()
@@ -397,7 +397,7 @@ def show_current_config(pk: PicoKey) -> Optional[PhyData]:
     return phy
 
 
-def apply_config(pk: PicoKey, phy: PhyData, ask_confirm: bool = True) -> bool:
+def apply_config(pk: CiphraKey, phy: PhyData, ask_confirm: bool = True) -> bool:
     """Apply configuration to device."""
     print("\n--- Configuration to Apply / 将要应用的配置 ---")
     cfg = phy_to_dict(phy)
@@ -431,7 +431,7 @@ def apply_config(pk: PicoKey, phy: PhyData, ask_confirm: bool = True) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="PicoKey Configuration Tool / PicoKey 配置工具",
+        description="CiphraKey Configuration Tool / CiphraKey 配置工具",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples / 示例:

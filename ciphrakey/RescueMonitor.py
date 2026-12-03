@@ -21,7 +21,7 @@ from typing import Optional
 import usb.core
 import threading
 import time
-from .RescuePicoKey import RescuePicoKey
+from .RescueCiphraKey import RescueCiphraKey
 
 class RescueMonitorObserver:
     def __init__(self):
@@ -39,7 +39,7 @@ class RescueMonitorObserver:
         self.notifyObservers((None, device))
 
 class RescueMonitor:
-    def __init__(self, device: RescuePicoKey, cls_callback: RescueMonitorObserver, interval=0.5):
+    def __init__(self, device: RescueCiphraKey, cls_callback: RescueMonitorObserver, interval=0.5):
         self._dev = device
         self._cls_callback = cls_callback
         self.interval = interval

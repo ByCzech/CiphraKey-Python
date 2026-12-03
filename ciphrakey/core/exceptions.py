@@ -17,11 +17,11 @@
  */
 """
 
-class PicoKeyError(Exception):
+class CiphraKeyError(Exception):
     pass
 
-class PicoKeyNotFoundError(PicoKeyError):
+class CiphraKeyNotFoundError(CiphraKeyError):
     pass
 
-class PicoKeyInvalidStateError(PicoKeyError):
+class CiphraKeyInvalidStateError(CiphraKeyError):
     pass

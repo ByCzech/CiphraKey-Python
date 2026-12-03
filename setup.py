@@ -22,7 +22,7 @@ from setuptools import setup
 from setuptools import find_packages
 
 import re, sys
-VERSIONFILE = 'picokey/_version.py'
+VERSIONFILE = 'ciphrakey/_version.py'
 verstrline = open(VERSIONFILE, 'rt').read()
 VSRE = r"^__version__ = ['\"]([^'\"]*)['\"]"
 mo = re.search(VSRE, verstrline, re.M)
@@ -50,15 +50,15 @@ except(IOError, ImportError):
     long_description = open('README.md').read()
 
 setup(
-    name='pypicokey',
-    packages=['picokey','picokey/core'],
+    name='ciphrakey',
+    packages=['ciphrakey', 'ciphrakey.core'],
     version=version,
-    description='PicoKey for Python',
+    description='CiphraKey for Python',
     license='AGPL',
     license_files='LICENSE',
     author="Pol Henarejos",
     author_email='pol.henarejos@cttc.es',
-    url='https://github.com/polhenarejos/pypicokey',
+    url='https://github.com/ByCzech/CiphraKey-Python',
     long_description=long_description,
     long_description_content_type='text/markdown',
     python_requires='>=2.7, !=3.0.*, !=3.1.*, !=3.2.*, !=3.3.*, !=3.4.*, !=3.5.*',

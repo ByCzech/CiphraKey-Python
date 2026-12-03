@@ -1,17 +1,15 @@
-# pypicokey
-PicoKey tools for Python
+# CiphraKey for Python
 
-Forked From https://github.com/polhenarejos/pypicokey,
-If fork is unproper please tell me and i'd delete it.
+Based on [pypicokey](https://github.com/polhenarejos/pypicokey) by Pol Henarejos.
 
 ## Introduction
 
-PicoKey firmware allows to convert a Raspberry Pico into a Hardware Security Module (HSM), FIDO2 device or OpenPGP card, to store private and secret keys, perform signing and ciphering operations, without exposing the key.
+The `ciphrakey` library communicates with compatible hardware security modules, FIDO2 devices and OpenPGP cards over PC/SC or direct USB.
 
 ## Install
 
-```
-pip install pypicokey
+```bash
+python -m pip install .
 ```
 
 For direct USB, Linux and macOS use the system libusb 1.0 library. On Debian,
@@ -21,4 +19,8 @@ by the PyUSB backend.
 
 ## Usage
 
-pypicokey can be used as a Python module (PicoKey.py).
+```python
+from ciphrakey import CiphraKey
+```
+
+Set `CIPHRAKEY_LOG` to configure the log level.

@@ -25,21 +25,21 @@ import usb.backend.libusb1
 from .ICCD import ICCD
 from .core.log import get_logger
 
-logger = get_logger("RescuePicoKey")
+logger = get_logger("RescueCiphraKey")
 
-class RescuePicoKeyError(Exception):
+class RescueCiphraKeyError(Exception):
     pass
 
-class RescuePicoKeyNotFoundError(RescuePicoKeyError):
+class RescueCiphraKeyNotFoundError(RescueCiphraKeyError):
     pass
 
-class RescuePicoKeyInvalidStateError(RescuePicoKeyError):
+class RescueCiphraKeyInvalidStateError(RescueCiphraKeyError):
     pass
 
-class RescuePicoKey:
+class RescueCiphraKey:
 
     def __init__(self):
-        logger.debug("Initializing RescuePicoKey...")
+        logger.debug("Initializing RescueCiphraKey...")
         self.__dev = None
         self.__in = None
         self.__out = None
@@ -66,7 +66,7 @@ class RescuePicoKey:
         else:
             backend = usb.backend.libusb1.get_backend()
         if backend is None:
-            raise RescuePicoKeyInvalidStateError("No libusb 1.0 backend available")
+            raise RescueCiphraKeyInvalidStateError("No libusb 1.0 backend available")
         devs = usb.core.find(find_all=True, custom_match=find_class(0x0B), backend=backend)
         found = False
         for dev in devs:
@@ -107,7 +107,7 @@ class RescuePicoKey:
                         break
         if (not found):
             logger.error("No suitable device found")
-            raise RescuePicoKeyNotFoundError('Not found any Pico Key device')
+            raise RescueCiphraKeyNotFoundError('Not found any CiphraKey device')
 
     @property
     def device(self):
@@ -146,7 +146,7 @@ class RescuePicoKey:
             return ret
         except Exception as e:
             logger.error("USB read error: " + str(e))
-            raise RescuePicoKeyInvalidStateError("USB read error: " + str(e))
+            raise RescueCiphraKeyInvalidStateError("USB read error: " + str(e))
 
     def write(self, data, timeout=2000):
         logger.debug("Writing data to device")
@@ -156,7 +156,7 @@ class RescuePicoKey:
             logger.debug("Wrote data to device")
         except Exception as e:
             logger.error("USB write error: " + str(e))
-            raise RescuePicoKeyInvalidStateError("USB write error: " + str(e))
+            raise RescueCiphraKeyInvalidStateError("USB write error: " + str(e))
 
     def exchange(self, data, timeout=2000):
         logger.debug("Exchanging data with device")
@@ -164,12 +164,12 @@ class RescuePicoKey:
             self.write(data=data, timeout=timeout)
         except Exception as e:
             logger.error("USB write error: " + str(e))
-            raise RescuePicoKeyInvalidStateError("USB write error: " + str(e))
+            raise RescueCiphraKeyInvalidStateError("USB write error: " + str(e))
         try:
             ret = self.read(timeout=timeout)
         except Exception as e:
             logger.error("USB read error: " + str(e))
-            raise RescuePicoKeyInvalidStateError("USB read error: " + str(e))
+            raise RescueCiphraKeyInvalidStateError("USB read error: " + str(e))
         return ret
 
     def powerOn(self):

@@ -6,10 +6,10 @@ from unittest.mock import Mock, sentinel
 
 import pytest
 
-from picokey import PicoKey, PicoKeyInvalidStateError, PicoKeyNotFoundError
+from ciphrakey import CiphraKey, CiphraKeyInvalidStateError, CiphraKeyNotFoundError
 
 
-rescue = import_module("picokey.RescuePicoKey")
+rescue = import_module("ciphrakey.RescueCiphraKey")
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
@@ -28,8 +28,8 @@ def test_direct_usb_uses_platform_libusb(monkeypatch, platform):
         monkeypatch.setitem(sys.modules, "libusb_package", None)
         expected = {}
 
-    with pytest.raises(rescue.RescuePicoKeyNotFoundError):
-        rescue.RescuePicoKey()
+    with pytest.raises(rescue.RescueCiphraKeyNotFoundError):
+        rescue.RescueCiphraKey()
 
     backend.assert_called_once_with(**expected)
     assert find.call_args.kwargs["backend"] is sentinel.backend
@@ -41,8 +41,8 @@ def test_direct_usb_reports_missing_libusb_backend(monkeypatch):
     find = Mock()
     monkeypatch.setattr(rescue.usb.core, "find", find)
 
-    with pytest.raises(rescue.RescuePicoKeyInvalidStateError, match="No libusb 1.0 backend"):
-        rescue.RescuePicoKey()
+    with pytest.raises(rescue.RescueCiphraKeyInvalidStateError, match="No libusb 1.0 backend"):
+        rescue.RescueCiphraKey()
 
     find.assert_not_called()
 
@@ -64,12 +64,12 @@ def rescue_device(monkeypatch):
     monkeypatch.setattr(rescue.usb.backend.libusb1, "get_backend", Mock(return_value=sentinel.backend))
     monkeypatch.setattr(rescue.usb.core, "find", Mock(return_value=[device]))
     monkeypatch.setattr(rescue.usb.util, "dispose_resources", Mock())
-    monkeypatch.setattr(rescue.RescuePicoKey, "powerOff", Mock())
+    monkeypatch.setattr(rescue.RescueCiphraKey, "powerOff", Mock())
     return device
 
 
 def test_direct_usb_reuses_active_configuration(rescue_device):
-    key = rescue.RescuePicoKey()
+    key = rescue.RescueCiphraKey()
 
     assert key.device is rescue_device
     rescue_device.get_active_configuration.assert_called_once()
@@ -83,7 +83,7 @@ def test_direct_usb_configures_an_unconfigured_device(rescue_device):
         rescue_device.get_active_configuration.return_value,
     ]
 
-    key = rescue.RescuePicoKey()
+    key = rescue.RescueCiphraKey()
 
     assert key.device is rescue_device
     rescue_device.set_configuration.assert_called_once_with()
@@ -99,8 +99,8 @@ def test_rescue_preserves_usb_error(rescue_device, code, error, message):
     usb_error = rescue.usb.core.USBError(message, code, error)
     rescue_device.get_active_configuration.side_effect = usb_error
 
-    with pytest.raises(PicoKeyInvalidStateError, match=message) as exc_info:
-        PicoKey(force_rescue=True)
+    with pytest.raises(CiphraKeyInvalidStateError, match=message) as exc_info:
+        CiphraKey(force_rescue=True)
 
     assert exc_info.value.__cause__ is usb_error
     rescue_device.set_configuration.assert_not_called()
@@ -109,5 +109,5 @@ def test_rescue_preserves_usb_error(rescue_device, code, error, message):
 def test_rescue_reports_not_found_when_no_device_matches(rescue_device):
     rescue.usb.core.find.return_value = []
 
-    with pytest.raises(PicoKeyNotFoundError, match="Not found any Pico Key device"):
-        PicoKey(force_rescue=True)
+    with pytest.raises(CiphraKeyNotFoundError, match="Not found any CiphraKey device"):
+        CiphraKey(force_rescue=True)

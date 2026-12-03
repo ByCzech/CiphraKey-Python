@@ -3,9 +3,9 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pypicokey"
+name = "ciphrakey"
 dynamic = ["version", "readme"]
-description = "PicoKey for Python"
+description = "CiphraKey for Python"
 requires-python = ">=3.8"
 license = { file = "LICENSE" }
 
@@ -36,15 +36,15 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/polhenarejos/pypicokey"
+Homepage = "https://github.com/ByCzech/CiphraKey-Python"
 
 [tool.setuptools]
 packages = [
-    "picokey",
-    "picokey.core"
+    "ciphrakey",
+    "ciphrakey.core"
 ]
 include-package-data = true
 
 [tool.setuptools.dynamic]
-version = { attr = "picokey._version.__version__" }
+version = { attr = "ciphrakey._version.__version__" }
 readme = { file = "README.md" }

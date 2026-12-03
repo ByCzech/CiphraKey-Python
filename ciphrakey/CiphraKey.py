@@ -21,15 +21,15 @@ from typing import Optional, Tuple, Union
 import threading
 from .APDU import APDUResponse
 from .SecureChannel import SecureChannel
-from .RescuePicoKey import RescuePicoKey, RescuePicoKeyError, RescuePicoKeyNotFoundError
+from .RescueCiphraKey import RescueCiphraKey, RescueCiphraKeyError, RescueCiphraKeyNotFoundError
 from .RescueMonitor import RescueMonitor, RescueMonitorObserver
 from .PhyData import PhyData, PhyOpt, PhyCurve, PhyLedDriver, KnownVendor
 from .core import NamedIntEnum
-from .core.exceptions import PicoKeyNotFoundError, PicoKeyInvalidStateError
+from .core.exceptions import CiphraKeyNotFoundError, CiphraKeyInvalidStateError
 import usb.core
 from .core.log import get_logger
 
-logger = get_logger("PicoKey")
+logger = get_logger("CiphraKey")
 
 class Platform(NamedIntEnum):
     RP2040 = 0
@@ -74,10 +74,10 @@ def connect_with_timeout(connection, timeout=2.0):
 
     return True
 
-class PicoKey:
+class CiphraKey:
 
     def __init__(self, slot=-1, force_rescue=False):
-        logger.debug("Initializing PicoKey...")
+        logger.debug("Initializing CiphraKey...")
         self.__apdu = []
         self.__connection_type = ConnectionType.UNKNOWN
         self.__monitor = None
@@ -91,7 +91,7 @@ class PicoKey:
             import smartcard.Exceptions
             from smartcard.CardMonitoring import CardMonitor, CardObserver
             logger.debug("Searching for smartcard readers...")
-            class PicoCardObserver(CardObserver):
+            class CiphraKeyCardObserver(CardObserver):
                 def __init__(self, device):
                     self.__device = device
 
@@ -143,7 +143,7 @@ class PicoKey:
                         logger.debug("Setting up card monitor...")
                         self.__monitor = CardMonitor()
                         logger.debug("Creating card observer...")
-                        self.__observer = PicoCardObserver(self)
+                        self.__observer = CiphraKeyCardObserver(self)
                         logger.debug("Adding observer to monitor...")
                         self.__monitor.addObserver(self.__observer)
                         logger.debug("Observer added to monitor")
@@ -151,7 +151,7 @@ class PicoKey:
 
         if (self.__card is None):
             logger.debug("Attempting to connect in rescue mode...")
-            class PicoRescueObserver(RescueMonitorObserver):
+            class CiphraKeyRescueObserver(RescueMonitorObserver):
                 def __init__(self, device):
                     self.__device = device
 
@@ -164,19 +164,19 @@ class PicoKey:
                         logger.debug("Observer: Rescue device disconnected, closing...")
                         self.__device.close()
             try:
-                self.__card = RescuePicoKey()
+                self.__card = RescueCiphraKey()
                 logger.debug("Rescue mode card initialized")
                 self.__connection_type = ConnectionType.RESCUE
                 logger.debug("Setting up rescue monitor...")
-                self.__observer = PicoRescueObserver(self)
+                self.__observer = CiphraKeyRescueObserver(self)
                 logger.debug("Creating rescue monitor...")
                 self.__monitor = RescueMonitor(device=self.__card, cls_callback=self.__observer)
-            except RescuePicoKeyNotFoundError as e:
-                logger.error("No PicoKey device detected")
-                raise PicoKeyNotFoundError(str(e)) from e
-            except (RescuePicoKeyError, usb.core.USBError) as e:
-                logger.error("Cannot open PicoKey over USB: %s", e)
-                raise PicoKeyInvalidStateError(f"Cannot open PicoKey over USB: {e}") from e
+            except RescueCiphraKeyNotFoundError as e:
+                logger.error("No CiphraKey device detected")
+                raise CiphraKeyNotFoundError(str(e)) from e
+            except (RescueCiphraKeyError, usb.core.USBError) as e:
+                logger.error("Cannot open CiphraKey over USB: %s", e)
+                raise CiphraKeyInvalidStateError(f"Cannot open CiphraKey over USB: {e}") from e
         try:
             logger.debug("Selecting applet in rescue mode...")
             resp, sw1, sw2 = self.select_applet()
@@ -184,7 +184,7 @@ class PicoKey:
             if (sw1 == 0x90 and sw2 == 0x00):
                 if len(resp) < 4:
                     self.close()
-                    raise PicoKeyInvalidStateError("Truncated Rescue identity")
+                    raise CiphraKeyInvalidStateError("Truncated Rescue identity")
                 self.platform = Platform(resp[0])
                 self.product = Product(resp[1])
                 self.version = (resp[2], resp[3])
@@ -196,7 +196,7 @@ class PicoKey:
                 if self.platform in (Platform.RP2040, Platform.RP2350):
                     if len(resp) not in (4, 12) and len(resp) < 16:
                         self.close()
-                        raise PicoKeyInvalidStateError("Truncated Rescue identity")
+                        raise CiphraKeyInvalidStateError("Truncated Rescue identity")
                     if len(resp) >= 16:
                         self.build_number = int.from_bytes(resp[12:16], "big")
                 logger.debug(f"Device platform: {self.platform.name}, product: {self.product.name}, version: {self.version}, serial number: {self.serial_number:016X}")
@@ -229,7 +229,7 @@ class PicoKey:
         if (not self.__card):
             logger.debug("No device to close")
             return
-        if isinstance(self.__card, RescuePicoKey):
+        if isinstance(self.__card, RescueCiphraKey):
             logger.debug("Stopping rescue monitor...")
             self.__monitor.stop()
             self.__monitor = None
@@ -253,19 +253,19 @@ class PicoKey:
     def transmit(self, apdu: list[int]):
         if (not self.__card):
             logger.error("No device connected")
-            raise PicoKeyNotFoundError('No device connected')
+            raise CiphraKeyNotFoundError('No device connected')
         try:
             response, sw1, sw2 = self.__card.transmit(apdu)
             return response, sw1, sw2
         except Exception as e:
             logger.error("Transmission error: " + str(e))
-            raise PicoKeyInvalidStateError("Transmission error: " + str(e))
+            raise CiphraKeyInvalidStateError("Transmission error: " + str(e))
 
     def send(self, command: int, cla: int = 0x00, p1: int =0x00, p2: int=0x00, ne : Optional[int] = None, data : Optional[list[int]] = None, codes : list[int] = []):
         logger.debug(f"Sending command {hex(command)} with cla={hex(cla)}, p1={hex(p1)}, p2={hex(p2)}, ne={ne}")
         if (not self.__card):
             logger.error("No device connected")
-            raise PicoKeyNotFoundError('No device connected')
+            raise CiphraKeyNotFoundError('No device connected')
         lc = []
         dataf = []
         if (data):
@@ -299,12 +299,12 @@ class PicoKey:
             except Exception as e:
                 logger.error("Reconnection failed: " + str(e))
                 self.close()
-                raise PicoKeyNotFoundError('Reconnection failed: ' + str(e))
+                raise CiphraKeyNotFoundError('Reconnection failed: ' + str(e))
             try:
                 response, sw1, sw2 = self.__card.transmit(apdu)
             except Exception as e:
                 logger.error("APDU transmission error after reconnect: " + str(e))
-                raise PicoKeyInvalidStateError("APDU transmission error after reconnect: " + str(e))
+                raise CiphraKeyInvalidStateError("APDU transmission error after reconnect: " + str(e))
 
         code = (sw1<<8|sw2)
         if (sw1 != 0x90):
@@ -400,7 +400,7 @@ class PicoKey:
         if sw != 0x9000:
             raise APDUResponse(sw >> 8, sw & 0xFF)
         if len(resp) != 3 or resp[0] not in (0, 1) or resp[1] not in (0, 1):
-            raise PicoKeyInvalidStateError("Invalid Rescue Secure Boot status response")
+            raise CiphraKeyInvalidStateError("Invalid Rescue Secure Boot status response")
         return {
             'enabled': resp[0] != 0,
             'locked': resp[1] != 0,

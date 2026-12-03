@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from picokey import APDUResponse, PicoKey, PicoKeyInvalidStateError, Platform
+from ciphrakey import APDUResponse, CiphraKey, CiphraKeyInvalidStateError, Platform
 
 
 IDENTITY = bytes.fromhex("01020802 0123456789ABCDEF")
@@ -18,8 +18,8 @@ def rescue(monkeypatch):
 
     transport = TestRescueTransport()
     monitor = Mock()
-    module = import_module("picokey.PicoKey")
-    monkeypatch.setattr(module, "RescuePicoKey", TestRescueTransport)
+    module = import_module("ciphrakey.CiphraKey")
+    monkeypatch.setattr(module, "RescueCiphraKey", TestRescueTransport)
     monkeypatch.setattr(module, "RescueMonitor", Mock(return_value=monitor))
     return transport, monitor
 
@@ -35,7 +35,7 @@ def test_pico_rescue_identity(rescue, response, build):
     transport, _ = rescue
     transport.transmit.return_value = (list(response), 0x90, 0x00)
 
-    key = PicoKey(force_rescue=True)
+    key = CiphraKey(force_rescue=True)
 
     assert key.version == (8, 2)
     assert key.build_number == build
@@ -47,8 +47,8 @@ def test_truncated_identity_closes_the_connection(rescue, size):
     transport, monitor = rescue
     transport.transmit.return_value = (list(CURRENT_IDENTITY[:size]), 0x90, 0)
 
-    with pytest.raises(PicoKeyInvalidStateError, match="Truncated Rescue identity"):
-        PicoKey(force_rescue=True)
+    with pytest.raises(CiphraKeyInvalidStateError, match="Truncated Rescue identity"):
+        CiphraKey(force_rescue=True)
 
     monitor.stop.assert_called_once()
     transport.close.assert_called_once()
@@ -61,7 +61,7 @@ def test_secure_info_reads_secure_boot_status(rescue):
         (list(CURRENT_IDENTITY), 0x90, 0),
         ([0, 0, 0xFF], 0x90, 0),
     ]
-    key = PicoKey(force_rescue=True)
+    key = CiphraKey(force_rescue=True)
 
     assert key.secure_info() == {"enabled": False, "locked": False, "boot_key": 0xFF}
     assert transport.transmit.call_args.args[0][:4] == [0x80, 0x1E, 0x03, 0x00]
@@ -75,9 +75,9 @@ def test_secure_info_rejects_malformed_status(rescue, response):
         (list(CURRENT_IDENTITY), 0x90, 0),
         (response, 0x90, 0),
     ]
-    key = PicoKey(force_rescue=True)
+    key = CiphraKey(force_rescue=True)
 
-    with pytest.raises(PicoKeyInvalidStateError, match="Invalid Rescue Secure Boot status"):
+    with pytest.raises(CiphraKeyInvalidStateError, match="Invalid Rescue Secure Boot status"):
         key.secure_info()
 
 
@@ -91,7 +91,7 @@ def test_secure_info_requires_successful_apdus(rescue, responses, status):
         (list(CURRENT_IDENTITY), 0x90, 0),
         *responses,
     ]
-    key = PicoKey(force_rescue=True)
+    key = CiphraKey(force_rescue=True)
 
     with pytest.raises(APDUResponse, match=f"SW:{status}"):
         key.secure_info()
