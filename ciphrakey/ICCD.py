@@ -19,6 +19,9 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 """
 
+from time import monotonic
+
+
 class PC_to_RDR_Base:
     bSlot = 0x00
 
@@ -139,6 +142,9 @@ class PC_to_RDR_XfrBlock(PC_to_RDR_Base):
         return super().__call__(dwLength=len(self.__apdu), bSeq=bSeq) + bytearray(self.__apdu)
 
 class ICCD:
+    # PHY writes can wait up to 255 seconds for physical confirmation.
+    RESPONSE_TIMEOUT_SECONDS = 300
+
     def __init__(self, dev, bSeq=-1):
         self._bSeq = bSeq
         self._dev = dev
@@ -147,21 +153,18 @@ class ICCD:
         self._bSeq = (self._bSeq + 1) % 256
         return cls(self._bSeq)
 
-    def __get_response(self, cls):
-        while (True):
-            try:
-                response = cls(self._bSeq)
-                return response
-            except Icc_Error_Time_Extension:
-                pass
-            except Icc_Error_Base as e:
-                raise e
-
     def _exchange(self, clsreq, clsresp):
         request = self.__get_request(clsreq)
-        ret = self._dev.exchange(request)
-        response = self.__get_response(clsresp(ret))
-        return response
+        deadline = monotonic() + self.RESPONSE_TIMEOUT_SECONDS
+        reply = self._dev.exchange(request)
+        while True:
+            try:
+                return clsresp(reply)(self._bSeq)
+            except Icc_Error_Time_Extension:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Timed out waiting for the ICCD response") from None
+                reply = self._dev.read(timeout=min(2000, max(1, int(remaining * 1000))))
 
     def IccPowerOn(self):
         return self._exchange(PC_to_RDR_IccPowerOn(), RDR_to_PC_DataBlock)

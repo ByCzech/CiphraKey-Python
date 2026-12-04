@@ -30,6 +30,7 @@ from .RescueMonitor import RescueMonitor, RescueMonitorObserver
 from .PhyData import PhyData, PhyOpt, PhyCurve, PhyLedDriver, KnownVendor
 from .core import NamedIntEnum
 from .core.exceptions import (
+    CiphraKeyAmbiguousDeviceError,
     CiphraKeyInvalidStateError, CiphraKeyNotFoundError, CiphraKeyOutcomeUnknownError,
 )
 import usb.core
@@ -210,7 +211,7 @@ class CiphraKey:
                     message = "Multiple CiphraKeys found. Specify a serial number."
                     if serial_number is not None:
                         message = f"Multiple CiphraKeys have serial number {serial_number:016X}"
-                    raise CiphraKeyInvalidStateError(message)
+                    raise CiphraKeyAmbiguousDeviceError(message)
             return matches.pop() if matches else None
         finally:
             for card, _ in matches:

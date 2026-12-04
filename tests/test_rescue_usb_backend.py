@@ -7,6 +7,7 @@ from unittest.mock import Mock, sentinel
 import pytest
 
 from ciphrakey import CiphraKey, CiphraKeyInvalidStateError, CiphraKeyNotFoundError
+from ciphrakey.ICCD import ICCD
 
 
 rescue = import_module("ciphrakey.RescueCiphraKey")
@@ -45,6 +46,39 @@ def test_direct_usb_reports_missing_libusb_backend(monkeypatch):
         rescue.RescueCiphraKey()
 
     find.assert_not_called()
+
+
+def test_direct_usb_recognizes_both_manufacturers(monkeypatch):
+    devices = [SimpleNamespace(manufacturer=name) for name in ("ByCzech", "Pol Henarejos", "Other")]
+    monkeypatch.setattr(rescue.usb.backend.libusb1, "get_backend", Mock(return_value=sentinel.backend))
+    monkeypatch.setattr(rescue.usb.core, "find", Mock(return_value=devices))
+
+    assert list(rescue.RescueCiphraKey.find_devices()) == devices[:2]
+
+
+def test_iccd_reads_a_new_reply_after_each_time_extension():
+    keepalive = bytes.fromhex("80000000000000800000")
+    done = bytes.fromhex("800200000000000000009000")
+    transport = Mock()
+    transport.exchange.return_value = keepalive
+    transport.read.side_effect = [keepalive, done]
+
+    assert ICCD(transport).SendApdu(bytes.fromhex("801c0100")) == b"\x90\x00"
+    transport.exchange.assert_called_once()
+    assert transport.read.call_count == 2
+
+
+def test_iccd_times_out_without_replaying_the_request(monkeypatch):
+    iccd = import_module("ciphrakey.ICCD")
+    monkeypatch.setattr(iccd, "monotonic", Mock(side_effect=[0, 301]))
+    transport = Mock()
+    transport.exchange.return_value = bytes.fromhex("80000000000000800000")
+
+    with pytest.raises(TimeoutError, match="ICCD response"):
+        ICCD(transport).SendApdu(bytes.fromhex("801c0100"))
+
+    transport.exchange.assert_called_once()
+    transport.read.assert_not_called()
 
 
 @pytest.fixture

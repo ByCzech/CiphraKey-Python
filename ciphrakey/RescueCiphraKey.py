@@ -57,7 +57,7 @@ class RescueCiphraKey:
             raise RescueCiphraKeyInvalidStateError("No libusb 1.0 backend available")
         devices = usb.core.find(find_all=True, custom_match=has_ccid, backend=backend)
         for device in devices:
-            if device.manufacturer == 'Pol Henarejos':
+            if device.manufacturer in ('ByCzech', 'Pol Henarejos'):
                 yield device
 
     def __init__(self, device=None):

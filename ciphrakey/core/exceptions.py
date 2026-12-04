@@ -29,5 +29,9 @@ class CiphraKeyInvalidStateError(CiphraKeyError):
     pass
 
 
+class CiphraKeyAmbiguousDeviceError(CiphraKeyInvalidStateError):
+    """More than one device matched the selection."""
+
+
 class CiphraKeyOutcomeUnknownError(CiphraKeyInvalidStateError):
     """The device may have received a command without returning a usable response."""
